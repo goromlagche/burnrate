@@ -66,6 +66,9 @@ PlasmoidItem {
     // The table as grid cells: header, days with a spend bar, a rule, the month.
     function cells(rows) {
         if (!rows || rows.length === 0) return []
+        // Nothing spent this month: skip the table, it would only say $0.00.
+        const month = rows.find(r => r[0] === "month")
+        if (month && rowCost(month) === 0) return []
         const today = Qt.formatDate(new Date(), "MM-dd")
         const cols = rows[0].length
         let maxDay = 0
@@ -138,7 +141,7 @@ PlasmoidItem {
         }
 
         GridLayout {
-            visible: !!card.tool.rows && card.tool.rows.length > 0
+            visible: root.cells(card.tool.rows).length > 0
             Layout.topMargin: Kirigami.Units.smallSpacing
             columns: card.tool.rows && card.tool.rows.length ? card.tool.rows[0].length + 1 : 1
             columnSpacing: Kirigami.Units.largeSpacing
