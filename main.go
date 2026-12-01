@@ -139,11 +139,17 @@ func main() {
 	jsonOut := flag.Bool("json", false, "print full state as JSON")
 	menubar := flag.Bool("menubar", false, "print macOS menu bar items as JSON")
 	text := flag.Bool("text", false, "print one line, e.g. for a launcher")
+	showVersion := flag.Bool("version", false, "print the version")
 	flag.Parse()
+	if *showVersion {
+		fmt.Println(version())
+		return
+	}
 	if flag.NArg() > 0 {
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
 	}
+	applyTheme(cfg.Theme)
 
 	// The timer and a manual refresh can overlap; serialize them on the state file.
 	if err := lock(); err != nil {
@@ -242,6 +248,7 @@ type config struct {
 	Disabled       []string        `json:"disabled"` // modules to turn off, such as "codex"
 	// Hide a module whose logs have not changed for this many hours; 0 shows all.
 	HideIdleAfterHours float64 `json:"hide_idle_after_hours"`
+	Theme              string  `json:"theme"` // "light" for a light bar; default dark
 }
 
 // modules are the bar modules, in bar order.

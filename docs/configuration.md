@@ -20,6 +20,15 @@ All settings live in `~/.config/burnrate/config.json`. Every key is optional.
 | `hide_idle_after_hours` | Hide a tool you have not used for this many hours |
 | `codex_credit_usd` | Price of one Codex credit, to show the monthly cap in dollars |
 | `claude_accounts` | Several Claude Code config dirs (`CLAUDE_CONFIG_DIR`) |
+| `theme` | `"light"` for a light bar; the default colors are for dark bars |
+
+## Light bars
+
+```json
+{ "theme": "light" }
+```
+
+The default status colors are bright, for dark bars. On a light bar, `"light"` uses darker green, amber and red that stay readable. The cost and plain text always take your bar's own text color.
 
 ## Codex dollars
 

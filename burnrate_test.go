@@ -745,7 +745,7 @@ func TestBadConfig(t *testing.T) {
 func TestPangoThemeColors(t *testing.T) {
 	r := report{Name: "Codex", Glyph: "x", Today: 2.35, Quotas: []quota{{Percent: 18}}}
 	got := r.pango()
-	if strings.Contains(got, "#ebdbb2") || !strings.Contains(got, `<span font_family="Symbols Nerd Font Mono">x</span> $2.35`) {
+	if strings.Contains(got, "#ebdbb2") || !strings.Contains(got, `<span font_family="Symbols Nerd Font Mono">x </span>$2.35`) {
 		t.Fatalf("pango = %q", got)
 	}
 }
@@ -850,5 +850,31 @@ func TestPaceWarning(t *testing.T) {
 	q.Stale = true
 	if got := q.text(); got != "48%? 4h" {
 		t.Fatalf("stale text = %q, want 48%%? 4h", got)
+	}
+}
+
+// TestPangoNoCostGap: a quota-only module keeps one icon-font space before the percent.
+func TestPangoNoCostGap(t *testing.T) {
+	r := report{Name: "agy", Glyph: "x", NoCost: true, Quotas: []quota{{Percent: 18}}}
+	if got := r.pango(); !strings.HasPrefix(got, `<span font_family="Symbols Nerd Font Mono">x </span><span foreground=`) {
+		t.Fatalf("pango = %q", got)
+	}
+}
+
+// TestLightTheme: "theme": "light" swaps in darker status colors and i3 text.
+func TestLightTheme(t *testing.T) {
+	saved := []string{fgText, fgDim, fgTrack, fgGood, fgWarn, fgBad, fgClaude, fgGemini, fgAccent}
+	defer func() {
+		fgText, fgDim, fgTrack, fgGood, fgWarn, fgBad, fgClaude, fgGemini, fgAccent =
+			saved[0], saved[1], saved[2], saved[3], saved[4], saved[5], saved[6], saved[7], saved[8]
+	}()
+	applyTheme("dark")
+	if fgGood != "#36E592" {
+		t.Fatalf("dark theme changed fgGood to %s", fgGood)
+	}
+	applyTheme("light")
+	r := report{Name: "Codex", Glyph: "x", Today: 1, Quotas: []quota{{Percent: 18}}}
+	if got := r.i3text(); !strings.HasPrefix(got, `<span foreground="#3c3836">`) || !strings.Contains(got, `foreground="#18864A"`) {
+		t.Fatalf("light i3text = %q", got)
 	}
 }

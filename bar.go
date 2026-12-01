@@ -8,9 +8,11 @@ import (
 	"time"
 )
 
-// Status colors, readable on dark and light bars. Plain text, the cost and
+// Status colors. The default palette is bright, for dark bars; set
+// "theme": "light" in the config for a light bar. Plain text, the cost and
 // the Codex and OpenCode icons, takes the bar's own CSS color.
-const (
+var (
+	fgText   = "#ebdbb2" // i3status text, which has no CSS
 	fgDim    = "#928374"
 	fgTrack  = "#4a4f5c"
 	fgGood   = "#36E592"
@@ -20,6 +22,16 @@ const (
 	fgGemini = "#4796E3"
 	fgAccent = "#83a598"
 )
+
+// applyTheme switches to darker colors that keep 3:1 contrast on a light bar.
+func applyTheme(name string) {
+	if name != "light" {
+		return
+	}
+	fgText, fgDim, fgTrack = "#3c3836", "#7c6f64", "#d5cec4"
+	fgGood, fgWarn, fgBad = "#18864A", "#B36B00", "#C62828"
+	fgClaude, fgGemini, fgAccent = "#C15F3C", "#1A73E8", "#427b58"
+}
 
 // Template images for the macOS menu bar, rendered from the Nerd Font glyphs.
 var (
@@ -455,10 +467,12 @@ func (r report) pango() string {
 	if r.GlyphFG != "" {
 		fg = fmt.Sprintf(` foreground="%s"`, r.GlyphFG)
 	}
-	out := fmt.Sprintf(`<span%s font_family="Symbols Nerd Font Mono">%s</span>`, fg, r.Glyph)
-	sep := " "
+	// The space after the icon is in the icon font: a full cell, so a wide
+	// glyph does not touch the text in a narrow bar font.
+	out := fmt.Sprintf(`<span%s font_family="Symbols Nerd Font Mono">%s </span>`, fg, r.Glyph)
+	sep := ""
 	if !r.NoCost {
-		out += " " + usd(r.Today)
+		out += usd(r.Today)
 		sep = "  "
 	}
 	for _, q := range r.Quotas {
@@ -486,7 +500,7 @@ func (r report) pango() string {
 // green ("good") by default, so the plain parts get the usual bar text color;
 // the status spans inside keep their own colors. Waybar uses its CSS instead.
 func (r report) i3text() string {
-	return `<span foreground="#ebdbb2">` + r.pango() + `</span>`
+	return `<span foreground="` + fgText + `">` + r.pango() + `</span>`
 }
 
 // Waybar custom module output with return-type json.
