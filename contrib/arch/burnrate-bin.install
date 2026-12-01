@@ -1,0 +1,12 @@
+post_install() {
+  echo "Run 'burnrate install' as your user to start the timer."
+  echo "Then add the modules from https://github.com/goromlagche/burnrate/blob/main/contrib/waybar/config.jsonc to Waybar."
+}
+
+post_upgrade() {
+  echo "The timer picks up the new binary on its next run."
+}
+
+pre_remove() {
+  echo "Run 'burnrate uninstall' as your user to stop the timer and remove its files."
+}

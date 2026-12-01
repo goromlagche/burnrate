@@ -36,7 +36,7 @@ It follows [`AGENTS.md`](AGENTS.md): it checks the requirements, installs, and a
 
 ### Manual
 
-With Go 1.22 or later, use `go install` as below. Without Go, download a binary for Linux or macOS (amd64 or arm64) from the [latest release](https://github.com/goromlagche/burnrate/releases/latest), put `burnrate` on your `PATH`, and run `burnrate install`.
+With Go 1.22 or later, use `go install` as below. Without Go, use a release binary, the Arch package or Nix (see below).
 
 **Linux**
 
@@ -44,6 +44,17 @@ With Go 1.22 or later, use `go install` as below. Without Go, download a binary 
 go install github.com/goromlagche/burnrate@v0.4.3
 burnrate install
 ```
+
+<details>
+<summary>Arch Linux, Nix, or a prebuilt binary instead of Go</summary>
+
+- **Arch:** build the package from [`contrib/arch`](contrib/arch): `cd contrib/arch && makepkg -si`. It installs the release binary as `/usr/bin/burnrate`.
+- **Nix:** `nix profile install github:goromlagche/burnrate`. After each upgrade, run `burnrate install` again: the timer points at the binary's store path.
+- **Binary:** download `burnrate_<version>_linux_<arch>.tar.gz` from the [latest release](https://github.com/goromlagche/burnrate/releases/latest) and put `burnrate` on your `PATH`.
+
+Then run `burnrate install`.
+
+</details>
 
 - Starts a systemd user timer. It runs every 15 seconds.
 - Add the modules from [`contrib/waybar/config.jsonc`](contrib/waybar/config.jsonc) to Waybar. A module for a tool you do not have stays hidden.
