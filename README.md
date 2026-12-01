@@ -1,8 +1,7 @@
 <h1 align="center">burnrate</h1>
 
 <p align="center">
-  Track <b>Claude Code</b>, <b>Codex</b>, <b>OpenCode</b> and <b>agy</b> usage from your status bar.<br>
-  Today's estimated cost, quota usage and recent history, for the tools you use now.
+  Today's cost and quota left for <b>Claude Code</b>, <b>Codex</b>, <b>OpenCode</b> and <b>agy</b>, in your status bar.
 </p>
 
 <p align="center">
@@ -14,24 +13,6 @@
 <p align="center">
   <img src="docs/demo.gif" alt="burnrate in Waybar, with demo data: the Claude quota rises from 46% in green to 89% in red, then the tooltips for Claude (two accounts), Codex (credits in dollars), OpenCode (budget) and agy (quota)" width="880">
 </p>
-
-<p align="center">
-  One module per tool, in one bar: today's cost, quota used and time to reset.<br>
-  Several Claude accounts, such as work and personal, in one module.
-</p>
-
-<table align="center">
-  <tr>
-    <td align="center">
-      <img src="docs/waybar.svg" alt="burnrate in Waybar: Claude $27.89 at 78% of the monthly cap, Codex $2.35 at 5%" width="320"><br>
-      <sub>Linux · Waybar</sub>
-    </td>
-    <td align="center">
-      <img src="docs/macos-bar.png" alt="burnrate in the macOS menu bar: Codex $1.29 at 5%, Claude $0.88 at 78%" width="320"><br>
-      <sub>macOS · menu bar</sub>
-    </td>
-  </tr>
-</table>
 
 ## Install
 
@@ -83,6 +64,8 @@ xcode-select --install   # once, to build the menu bar app
 go install github.com/goromlagche/burnrate@v0.4.3
 burnrate install
 ```
+
+<img src="docs/macos-bar.png" alt="burnrate in the macOS menu bar: Codex $1.29 at 5%, Claude $0.88 at 78%" width="320">
 
 - Builds a native menu bar app. It starts at login.
 - One menu bar item per tool, the same as the Linux modules.
