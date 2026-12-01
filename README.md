@@ -12,18 +12,19 @@
 </p>
 
 <p align="center">
-  <img src="docs/demo.gif" alt="burnrate in Waybar: Claude quota rises from 46% in green to 89% in red, followed by hover tooltips with 7-day spend sparkbars and quota progress bars for Claude (two accounts), Codex, OpenCode, and agy" width="880">
+  <img src="docs/demo.gif" alt="burnrate demo: agent-driven install in Claude Code, Waybar pills lighting up with 5h session limits and pace warnings, and click tooltips with spend sparkbars and quota progress bars for Claude and agy" width="880">
 </p>
 
 - **Four agents, one bar** — Claude Code, Codex, OpenCode, and agy. Missing or idle tools stay hidden.
-- **Cost + quota at a glance** — today's estimated spend, active quota %, time to reset, and hover tooltips with 7-day sparkbars and progress bars.
+- **Cost + quota at a glance** — today's estimated spend, 5h session limit (auto-promoting weekly at ≥85%), `▲` pace warnings, and hover tooltips with sparkbars and progress bars.
 - **Multi-account Claude** — work and personal in one module; automatically follows the account you last prompted.
 - **Local & private** — reads your local logs incrementally, deduplicates resumed/forked sessions, and never stores or refreshes tokens.
 
 ```text
-✳ $25.94  P 18% 4d    ✦ 22% 4h
-│ │       │ │   └ time to reset
-│ │       │ └ quota used (green < 60%, amber < 85%, red ≥ 85%)
+✳ $19.85  P 64%▲ 4h    ✦ 42%▲ 4h
+│ │       │ │  │ └ time to reset
+│ │       │ │  └ pace warning (▲ when burning ≥ 1.5× ahead of the window)
+│ │       │ └ 5h session quota used (green < 60%, amber < 85%, red ≥ 85%)
 │ │       └ Claude account tag (with several accounts)
 │ └ today's estimated cost (API list prices)
 └ tool
@@ -46,7 +47,7 @@ It follows [`AGENTS.md`](AGENTS.md): checks requirements, installs the binary, a
 **Linux** (Waybar or i3status)
 
 ```sh
-go install github.com/goromlagche/burnrate@v0.4.8
+go install github.com/goromlagche/burnrate@v0.4.9
 burnrate install
 ```
 
@@ -66,7 +67,7 @@ Add [`contrib/waybar/config.jsonc`](contrib/waybar/config.jsonc) (and optional [
 
 ```sh
 xcode-select --install   # once, to compile the Swift menu bar app
-go install github.com/goromlagche/burnrate@v0.4.8
+go install github.com/goromlagche/burnrate@v0.4.9
 burnrate install
 ```
 
