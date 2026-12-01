@@ -12,10 +12,10 @@ import (
 // the Codex and OpenCode icons, takes the bar's own CSS color.
 const (
 	fgDim    = "#928374"
-	fgTrack  = "#504945"
+	fgTrack  = "#4a4f5c"
 	fgGood   = "#36E592"
-	fgWarn   = "#CE9726"
-	fgBad    = "#CE4B4F"
+	fgWarn   = "#F0AD3C"
+	fgBad    = "#F25C61"
 	fgClaude = "#D97757"
 	fgGemini = "#4796E3"
 	fgAccent = "#83a598"
@@ -386,7 +386,8 @@ func dim(s string) string {
 	return fmt.Sprintf(`<span foreground="%s">%s</span>`, fgDim, s)
 }
 
-// quotaBar renders a 10-cell horizontal bar: filled "━" in color, empty "─" in fgTrack.
+// quotaBar renders a 10-cell horizontal bar using solid half-blocks ("▄")
+// so green/amber/red fills read clearly at small tooltip sizes.
 func quotaBar(percent float64, color string) string {
 	const width = 10
 	filled := int(percent/10 + 0.5)
@@ -396,10 +397,10 @@ func quotaBar(percent float64, color string) string {
 	filled = max(0, min(width, filled))
 	var out string
 	if filled > 0 {
-		out += fmt.Sprintf(`<span foreground="%s">%s</span>`, color, strings.Repeat("━", filled))
+		out += fmt.Sprintf(`<span foreground="%s">%s</span>`, color, strings.Repeat("▄", filled))
 	}
 	if empty := width - filled; empty > 0 {
-		out += fmt.Sprintf(`<span foreground="%s">%s</span>`, fgTrack, strings.Repeat("─", empty))
+		out += fmt.Sprintf(`<span foreground="%s">%s</span>`, fgTrack, strings.Repeat("▄", empty))
 	}
 	return out
 }
@@ -546,7 +547,7 @@ func (r report) waybar() waybarBlock {
 						n = max(1, min(sparkWidth, int(c/maxDay*sparkWidth+0.5)))
 					}
 					if n > 0 {
-						esc += fmt.Sprintf(`  <span foreground="%s">%s</span>`, accent, strings.Repeat("━", n))
+						esc += fmt.Sprintf(`  <span foreground="%s">%s</span>`, accent, strings.Repeat("▄", n))
 					}
 				}
 				lines = append(lines, esc)

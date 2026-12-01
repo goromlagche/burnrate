@@ -769,15 +769,15 @@ func TestWaybarTooltipMarkup(t *testing.T) {
 	for _, want := range []string{
 		`<span foreground="` + fgClaude + `" size="large" font_family="Symbols Nerd Font Mono">✳</span> <span size="large"><b>Claude</b></span>  <span size="small" foreground="` + fgDim + `">estimate at API prices</span>`,
 		`<span foreground="` + fgDim + `">       work &amp; co  personal    total</span>`,
-		`<span foreground="` + fgDim + `">12-16</span>      $2.10     $9.92   $12.02  <span foreground="` + fgClaude + `">━━━</span>`,
-		`<b>` + today[5:] + `      $4.20    $19.85   $24.05</b>  <span foreground="` + fgClaude + `">━━━━━━</span>`,
+		`<span foreground="` + fgDim + `">12-16</span>      $2.10     $9.92   $12.02  <span foreground="` + fgClaude + `">▄▄▄</span>`,
+		`<b>` + today[5:] + `      $4.20    $19.85   $24.05</b>  <span foreground="` + fgClaude + `">▄▄▄▄▄▄</span>`,
 		`<span foreground="` + fgTrack + `">` + strings.Repeat("─", 43) + `</span>`,
 		`<b>month     $65.46   $121.95  $187.41</b>`,
 		`<span foreground="` + fgDim + `">○ work &amp; co</span>  <span size="small" foreground="` + fgDim + `">Team</span>`,
 		`<span foreground="` + fgClaude + `">●</span> <b>personal</b>  <span size="small" foreground="` + fgDim + `">Max</span>`,
-		`<span font_family="monospace">Weekly   <span foreground="` + fgGood + `">━</span><span foreground="` + fgTrack + `">─────────</span>  <span foreground="` + fgGood + `"> 12%</span></span>  <span size="small" foreground="` + fgDim + `">resets Tue 22 Dec 14:30</span>`,
-		`<span font_family="monospace">Session  <span foreground="` + fgWarn + `">━━━━━━</span><span foreground="` + fgTrack + `">────</span>  <span foreground="` + fgWarn + `"> 62%</span></span>  <span size="small" foreground="` + fgDim + `">resets Thu 17 Dec 16:30</span>`,
-		`<span font_family="monospace">Weekly   <span foreground="` + fgBad + `">━━━━━━━━━</span><span foreground="` + fgTrack + `">─</span>  <span foreground="` + fgBad + `"> 89%</span></span>  <span size="small" foreground="` + fgDim + `">resets Sun 20 Dec 16:30</span>`,
+		`<span font_family="monospace">Weekly   <span foreground="` + fgGood + `">▄</span><span foreground="` + fgTrack + `">▄▄▄▄▄▄▄▄▄</span>  <span foreground="` + fgGood + `"> 12%</span></span>  <span size="small" foreground="` + fgDim + `">resets Tue 22 Dec 14:30</span>`,
+		`<span font_family="monospace">Session  <span foreground="` + fgWarn + `">▄▄▄▄▄▄</span><span foreground="` + fgTrack + `">▄▄▄▄</span>  <span foreground="` + fgWarn + `"> 62%</span></span>  <span size="small" foreground="` + fgDim + `">resets Thu 17 Dec 16:30</span>`,
+		`<span font_family="monospace">Weekly   <span foreground="` + fgBad + `">▄▄▄▄▄▄▄▄▄</span><span foreground="` + fgTrack + `">▄</span>  <span foreground="` + fgBad + `"> 89%</span></span>  <span size="small" foreground="` + fgDim + `">resets Sun 20 Dec 16:30</span>`,
 		`<span size="small" foreground="` + fgDim + `">Updated 14:30</span>`,
 	} {
 		if !strings.Contains(tip, want) {
