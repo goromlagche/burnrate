@@ -337,6 +337,11 @@ func claudeDirs() []string {
 }
 
 // lock holds an exclusive lock on the state until the process exits.
+// lockFile holds the state lock until the process exits. It must stay
+// referenced: a garbage-collected *os.File closes its descriptor, and closing
+// it drops the lock while this run still writes the state.
+var lockFile *os.File
+
 func lock() error {
 	if err := os.MkdirAll(cacheDir, 0o700); err != nil {
 		return err
@@ -345,7 +350,12 @@ func lock() error {
 	if err != nil {
 		return err
 	}
-	return syscall.Flock(int(f.Fd()), syscall.LOCK_EX)
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		f.Close()
+		return err
+	}
+	lockFile = f
+	return nil
 }
 
 func loadState() *State {

@@ -8,8 +8,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -682,5 +684,27 @@ func TestAPIChanged(t *testing.T) {
 		if err := fetchCodexAPI(&s); (err == nil) != tc.codex {
 			t.Errorf("%s: codex error = %v", tc.name, err)
 		}
+	}
+}
+
+// TestLockSurvivesGC: the state lock must hold after a garbage collection.
+// Before, the lock file was only a local, so a GC closed it and a second run
+// (the timer next to `burnrate install`) wrote the state at the same time.
+func TestLockSurvivesGC(t *testing.T) {
+	saved := cacheDir
+	defer func() { cacheDir = saved; lockFile.Close(); lockFile = nil }()
+	cacheDir = t.TempDir()
+	if err := lock(); err != nil {
+		t.Fatal(err)
+	}
+	runtime.GC()
+	runtime.GC()
+	f, err := os.Open(filepath.Join(cacheDir, "lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err == nil {
+		t.Fatal("got the lock after a GC: the first holder lost it")
 	}
 }
