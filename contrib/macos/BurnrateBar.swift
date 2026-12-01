@@ -39,6 +39,10 @@ final class BurnrateBar: NSObject, NSApplicationDelegate {
         while statusItems.count < items.count {
             statusItems.append(NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength))
         }
+        // A tool hidden as idle drops out of the list; remove its item.
+        while statusItems.count > items.count {
+            NSStatusBar.system.removeStatusItem(statusItems.removeLast())
+        }
         for (statusItem, item) in zip(statusItems, items) {
             var image = NSImage(data: item.icon)
             image?.size = NSSize(width: 16, height: 16)

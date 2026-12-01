@@ -113,7 +113,7 @@ func (b agyQuotaBody) groups() []agyGroup {
 // bar shows Gemini at 0%. Gemini needs no tag next to the spark; with another
 // group on the bar, each gets one: "G 21% 4h  C 5% 3h".
 func agyReport(st *State) report {
-	r := report{Name: "agy", Basis: "quota only", NoCost: true, Glyph: "\uf51b", GlyphFG: fgGemini} // oct-sparkle_fill, the Gemini spark
+	r := report{Name: "agy", Basis: "quota only", NoCost: true, Glyph: "\uf51b", GlyphFG: fgGemini, Tint: fgGemini, PNG: pngAgy} // oct-sparkle_fill, the Gemini spark
 	q := st.Agy
 	if len(q.Groups) == 0 {
 		return r

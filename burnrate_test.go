@@ -574,3 +574,10 @@ func TestAgyUsedGroups(t *testing.T) {
 		t.Fatalf("none: %q", got)
 	}
 }
+
+func TestMenubarNoCost(t *testing.T) {
+	r := report{Name: "agy", NoCost: true, Quotas: []quota{{Percent: 22}}}
+	if got := r.menubar().Title; got != "22%" {
+		t.Fatalf("title = %q", got)
+	}
+}

@@ -41,7 +41,7 @@ Requires Go 1.22 or later.
 **Linux**
 
 ```sh
-go install github.com/goromlagche/burnrate@v0.4.0
+go install github.com/goromlagche/burnrate@v0.4.1
 burnrate install
 ```
 
@@ -60,12 +60,12 @@ Set `markup = "pango"` in `general`. Add `read_file` blocks for `~/.cache/burnra
 
 ```sh
 xcode-select --install   # once, to build the menu bar app
-go install github.com/goromlagche/burnrate@v0.4.0
+go install github.com/goromlagche/burnrate@v0.4.1
 burnrate install
 ```
 
 - Builds a native menu bar app. It starts at login.
-- It shows Claude and Codex. OpenCode and agy are on Linux bars only, for now.
+- One menu bar item per tool, the same as the Linux modules.
 - On the first run, allow access to the `Claude Code-credentials` Keychain item.
 
 Remove it with `burnrate uninstall`.
@@ -95,22 +95,21 @@ One module per tool: Claude Code, Codex, OpenCode and agy.
 
 ### OpenCode
 
-With [OpenCode](https://opencode.ai) V2 installed, burnrate adds a module, `opencode`, on Linux bars. It shows today's cost and tokens.
+With [OpenCode](https://opencode.ai) V2 installed, burnrate adds a module, `opencode`. It shows today's cost and tokens.
 
 - **Cost** is what OpenCode billed, for example OpenCode Zen or an API key. A subscription login bills $0, so OpenAI and Anthropic models there are priced at API list prices, like Codex and Claude.
 - **Not counted twice:** sessions that OpenCode imported from Claude Code or Codex, and its `claude-agent` provider, which writes to the Claude Code logs.
 - **Percent:** your OpenCode Console budget, the one OpenCode's sidebar shows as "Limit ... remaining", for example `2% 11d`. It needs a Console login (`/connect` in OpenCode). The tooltip shows spent, limit, what is left and the reset.
 - The tooltip lists the month's cost per provider.
-- It needs the `sqlite3` command. It is not in the macOS menu bar yet.
+- It needs the `sqlite3` command.
 
 ### agy (Antigravity CLI)
 
-With [agy](https://antigravity.google) signed in, burnrate adds a module, `agy`, on Linux bars. It shows quota only, for example `21% 4h`. The icon is the Gemini spark.
+With [agy](https://antigravity.google) signed in, burnrate adds a module, `agy`. It shows quota only, for example `21% 4h`. The icon is the Gemini spark.
 
 - **Percent:** each model group you used in the last 5 hours, with the time to its reset: `21% 4h` for Gemini alone, or `G 21% 4h  C 5% 3h` with Claude and GPT too. The tooltip shows every group.
 - **No cost:** agy keeps token counts in an undocumented binary format, and Gemini models have no list price here.
 - **Token:** agy refreshes its login when it runs. If the quota goes grey, run `agy` once.
-- It is not in the macOS menu bar yet.
 
 ## Privacy and how it works
 

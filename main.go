@@ -206,7 +206,7 @@ func main() {
 
 	if *menubar {
 		items := []menubarItem{}
-		for _, name := range []string{"claude", "codex"} {
+		for _, name := range modules {
 			if r, ok := reports[name]; ok {
 				items = append(items, r.menubar())
 			}

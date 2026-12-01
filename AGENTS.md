@@ -38,7 +38,7 @@ Add a module for each tool the user has: Claude Code (`~/.claude`), Codex (`~/.c
 - **i3status:** set `markup = "pango"` in `general`. Add `read_file` blocks for `~/.cache/burnrate/claude.txt`, `codex.txt`, `opencode.txt` and `agy.txt`, with absolute paths.
 - **Other bars:** each run writes `~/.cache/burnrate/<tool>.json` as `{"text", "tooltip", "class"}`, for each tool that shows.
 
-macOS needs no step here. The menu bar shows Claude and Codex only.
+macOS needs no step here. The menu bar shows one item per tool.
 
 ## 4. Optional: Codex dollars
 

@@ -24,6 +24,10 @@ var (
 	pngClaude []byte
 	//go:embed icons/codex.png
 	pngCodex []byte
+	//go:embed icons/opencode.png
+	pngOpenCode []byte
+	//go:embed icons/agy.png
+	pngAgy []byte
 )
 
 // report is one tool's usage, rendered by each bar backend.
@@ -381,10 +385,14 @@ type menubarItem struct {
 }
 
 func (r report) menubar() menubarItem {
-	m := menubarItem{Title: usd(r.Today), Icon: r.PNG, Tint: r.Tint}
-	if len(r.Quotas) > 0 {
-		m.Title += "  " + r.percentText()
+	var parts []string
+	if !r.NoCost {
+		parts = append(parts, usd(r.Today))
 	}
+	if len(r.Quotas) > 0 {
+		parts = append(parts, r.percentText())
+	}
+	m := menubarItem{Title: strings.Join(parts, "  "), Icon: r.PNG, Tint: r.Tint}
 	switch r.level() {
 	case "warn":
 		m.Color = fgWarn
