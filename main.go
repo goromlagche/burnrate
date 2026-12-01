@@ -1,4 +1,4 @@
-// burnrate shows daily Claude/Codex usage and quota in the status bar.
+// burnrate shows daily Claude, Codex, OpenCode and agy usage and quota in the status bar.
 //
 // It runs once and exits. On Linux a systemd user timer runs it every 15 seconds
 // and Waybar (or i3status) reads the files it writes. On macOS BurnrateBar runs

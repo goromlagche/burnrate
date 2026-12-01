@@ -23,7 +23,7 @@ go install github.com/goromlagche/burnrate@latest
 "$(go env GOPATH)/bin/burnrate" install
 ```
 
-Success prints `installed:` and two lines, for example `$27.89 78%` and `$2.35 5%`.
+Success prints `installed:` and one line per tool, for example `$27.89 78%` and `$2.35 5%`.
 
 - **Linux:** this starts the systemd user timer `burnrate.timer`. It runs every 15 seconds.
 - **macOS:** this builds the menu bar app and starts it at login. Tell the user to choose **Always Allow** when macOS asks for the `Claude Code-credentials` Keychain item.
@@ -32,11 +32,13 @@ Success prints `installed:` and two lines, for example `$27.89 78%` and `$2.35 5
 
 Find the bar: `pgrep -a waybar` or `pgrep -a i3status`. Ask the user before you edit its config.
 
-- **Waybar:** copy the two modules from [`contrib/waybar/config.jsonc`](contrib/waybar/config.jsonc) into the user's config. Add `"custom/claude"` and `"custom/codex"` to a modules list. Reload with `pkill -SIGUSR2 waybar`. The icons need a Nerd Font.
-- **i3status:** set `markup = "pango"` in `general`. Add `read_file` blocks for `~/.cache/burnrate/claude.txt` and `codex.txt`, with absolute paths.
-- **Other bars:** each run writes `~/.cache/burnrate/claude.json` and `codex.json` as `{"text", "tooltip", "class"}`.
+Add a module for each tool the user has: Claude Code (`~/.claude`), Codex (`~/.codex`), OpenCode (`~/.local/share/opencode/opencode.db`) and agy (`~/.gemini/antigravity-cli`). A module for a missing tool stays hidden, so extra ones do no harm.
 
-macOS needs no step here.
+- **Waybar:** copy the modules from [`contrib/waybar/config.jsonc`](contrib/waybar/config.jsonc) into the user's config. Add `"custom/claude"`, `"custom/codex"`, `"custom/opencode"` and `"custom/agy"` to a modules list. If the user's CSS styles modules by id, add `#custom-opencode` and `#custom-agy` next to `#custom-claude`. Reload with `pkill -SIGUSR2 waybar`. The icons need a Nerd Font.
+- **i3status:** set `markup = "pango"` in `general`. Add `read_file` blocks for `~/.cache/burnrate/claude.txt`, `codex.txt`, `opencode.txt` and `agy.txt`, with absolute paths.
+- **Other bars:** each run writes `~/.cache/burnrate/<tool>.json` as `{"text", "tooltip", "class"}`, for each tool that shows.
+
+macOS needs no step here. The menu bar shows Claude and Codex only.
 
 ## 4. Optional: Codex dollars
 
@@ -63,7 +65,18 @@ If `burnrate install` printed "Found N Claude Code config dirs", the user has se
 
 Use the user's real dirs. Run `burnrate --text` to check: it prints the bar line with the account tag, for example `Claude $27.30 W 19%`.
 
-## 6. Optional: Vorssaint (macOS)
+## 6. Optional: turn tools off, or hide idle ones
+
+Ask the user. Add to `~/.config/burnrate/config.json`, next to any keys already there:
+
+```json
+{ "disabled": ["codex"], "hide_idle_after_hours": 6 }
+```
+
+- `disabled` turns a tool off: `claude`, `codex`, `opencode` or `agy`.
+- `hide_idle_after_hours` shows a tool only if the user used it in that many hours.
+
+## 7. Optional: Vorssaint (macOS)
 
 If the user runs [Vorssaint](https://github.com/vorssaint/vorssaint-utils), offer to show burnrate in its Command Bar.
 
@@ -82,13 +95,13 @@ Then tell the user to add it in Vorssaint. Do not edit Vorssaint's settings your
 3. Turn on running without an argument.
 4. Type `burn` in the Command Bar.
 
-## 7. Verify
+## 8. Verify
 
 ```sh
 "$(go env GOPATH)/bin/burnrate" --json | head -20
 ```
 
-Expect `days`, `claude` and `codex` keys. The quota fields can be empty if the user is not logged in to Claude Code or Codex.
+Expect `days`, `claude`, `codex` and `agy` keys. The quota fields can be empty if the user is not logged in to a tool. `ls ~/.cache/burnrate/` shows one `.json` file per tool on the bar.
 
 ## Remove
 
