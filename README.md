@@ -21,7 +21,7 @@
 - **Local & private** — reads your local logs incrementally, deduplicates resumed/forked sessions, and never stores or refreshes tokens.
 
 <p align="center">
-  <img src="docs/anatomy.png" alt="Anatomy of a burnrate status bar pill: tool icon, today's estimated cost, Claude account tag, 5h session quota percent, pace warning triangle, and time to reset" width="780">
+  <img src="docs/anatomy.png" alt="Anatomy of a burnrate status bar pill: tool icon, today's estimated cost, Claude account tag, 5h session quota percent, pace warning triangle, and time to reset" width="640">
 </p>
 
 ## Install
@@ -64,8 +64,6 @@ xcode-select --install   # once, to compile the Swift menu bar app
 go install github.com/goromlagche/burnrate@v0.4.9
 burnrate install
 ```
-
-<img src="docs/macos-bar.png" alt="burnrate in the macOS menu bar: Codex $1.29 at 5%, Claude $0.88 at 78%" width="320">
 
 Remove anytime with `burnrate uninstall`.
 
