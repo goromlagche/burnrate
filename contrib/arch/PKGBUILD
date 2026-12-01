@@ -1,6 +1,6 @@
 # Maintainer: goromlagche (https://github.com/goromlagche)
 pkgname=burnrate-bin
-pkgver=0.4.9
+pkgver=0.4.10
 pkgrel=1
 pkgdesc="Claude Code, Codex, OpenCode and agy cost and quota in your status bar"
 arch=('x86_64' 'aarch64')

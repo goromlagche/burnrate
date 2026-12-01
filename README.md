@@ -37,7 +37,7 @@ It follows [`AGENTS.md`](AGENTS.md): checks requirements, installs the binary, a
 **Linux** (Waybar or i3status)
 
 ```sh
-go install github.com/goromlagche/burnrate@v0.4.9
+go install github.com/goromlagche/burnrate@v0.4.10
 burnrate install
 ```
 
@@ -57,7 +57,7 @@ Add [`contrib/waybar/config.jsonc`](contrib/waybar/config.jsonc) (and optional [
 
 ```sh
 xcode-select --install   # once, to compile the Swift menu bar app
-go install github.com/goromlagche/burnrate@v0.4.9
+go install github.com/goromlagche/burnrate@v0.4.10
 burnrate install
 ```
 
