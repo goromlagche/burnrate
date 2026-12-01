@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/demo.gif" alt="burnrate in Waybar, with demo data: the Claude quota rises from 46% in green to 89% in red, then the tooltips for Claude (two accounts), Codex (credits in dollars), OpenCode (budget) and agy (quota)" width="880">
+  <img src="docs/demo.gif" alt="burnrate in Waybar, with demo data: the Claude quota climbs from 42% in green to 91% in red, then the tooltips for Claude (cost per day for a work and a personal account, and their limits) and agy (quota)" width="880">
 </p>
 
 ## Install
