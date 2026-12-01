@@ -1,0 +1,21 @@
+name: New tool request
+description: Ask burnrate to track another coding agent.
+labels: [enhancement]
+body:
+  - type: input
+    id: tool
+    attributes:
+      label: Tool
+      description: Its name and a link.
+    validations:
+      required: true
+  - type: textarea
+    id: data
+    attributes:
+      label: Where it keeps usage
+      description: Log files, a database, or a usage page or command, if you know.
+  - type: dropdown
+    id: want
+    attributes:
+      label: What you want to see
+      options: [Cost and quota, Cost only, Quota only]

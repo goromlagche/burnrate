@@ -1,0 +1,47 @@
+name: Bug report
+description: Something shows wrong, shows nothing, or fails to install.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you saw, and what you expected instead.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: burnrate version
+      description: The output of `burnrate version`.
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: System
+      options: [Linux, macOS]
+    validations:
+      required: true
+  - type: input
+    id: bar
+    attributes:
+      label: Bar
+      description: For example Waybar, i3status, or the macOS menu bar.
+  - type: checkboxes
+    id: tools
+    attributes:
+      label: Tools you use
+      options:
+        - label: Claude Code
+        - label: Codex
+        - label: OpenCode
+        - label: agy
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: |
+        Run `burnrate --text` and paste what it prints, errors included.
+        Remove tokens, account names and paths you do not want to share.
+      render: text
