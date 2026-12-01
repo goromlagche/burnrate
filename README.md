@@ -20,15 +20,9 @@
 - **Multi-account Claude** — work and personal in one module; automatically follows the account you last prompted.
 - **Local & private** — reads your local logs incrementally, deduplicates resumed/forked sessions, and never stores or refreshes tokens.
 
-```text
-✳ $19.85  P 64%▲ 4h    ✦ 42%▲ 4h
-│ │       │ │  │ └ time to reset
-│ │       │ │  └ pace warning (▲ when burning ≥ 1.5× ahead of the window)
-│ │       │ └ 5h session quota used (green < 60%, amber < 85%, red ≥ 85%)
-│ │       └ Claude account tag (with several accounts)
-│ └ today's estimated cost (API list prices)
-└ tool
-```
+<p align="center">
+  <img src="docs/anatomy.png" alt="Anatomy of a burnrate status bar pill: tool icon, today's estimated cost, Claude account tag, 5h session quota percent, pace warning triangle, and time to reset" width="780">
+</p>
 
 ## Install
 
