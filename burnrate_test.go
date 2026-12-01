@@ -878,3 +878,36 @@ func TestLightTheme(t *testing.T) {
 		t.Fatalf("light i3text = %q", got)
 	}
 }
+
+// TestMenubarParts: the Plasma widget styles cost and quota itself, so the
+// menu bar JSON carries them apart, with the level and Nerd Font glyph.
+func TestMenubarParts(t *testing.T) {
+	r := report{Name: "Claude", Glyph: "x", Today: 12.404, Quotas: []quota{{Percent: 90}}}
+	m := r.menubar()
+	if m.Name != "Claude" || m.Glyph != "x" || m.Cost != "$12.40" || m.Quota != "90%" || m.Level != "crit" {
+		t.Fatalf("menubar = %+v", m)
+	}
+	if m := (report{Name: "agy", NoCost: true, Quotas: []quota{{Percent: 5}}}).menubar(); m.Cost != "" || m.Level != "ok" {
+		t.Fatalf("quota-only menubar = %+v", m)
+	}
+}
+
+// TestInstallPlasmoid: the widget lands in the user's plasmoid dir with the
+// binary path filled in.
+func TestInstallPlasmoid(t *testing.T) {
+	saved := plasmoidDir
+	plasmoidDir = filepath.Join(t.TempDir(), "org.goromlagche.burnrate")
+	defer func() { plasmoidDir = saved }()
+	if err := installPlasmoid("/opt/my bin/burnrate"); err != nil {
+		t.Fatal(err)
+	}
+	qml, err := os.ReadFile(filepath.Join(plasmoidDir, "contents", "ui", "main.qml"))
+	if err != nil || !strings.Contains(string(qml), `"'/opt/my bin/burnrate' --menubar"`) || strings.Contains(string(qml), "@BIN@") {
+		t.Fatalf("main.qml: %v", err)
+	}
+	var meta struct{ KPlugin struct{ Id string } }
+	b, _ := os.ReadFile(filepath.Join(plasmoidDir, "metadata.json"))
+	if json.Unmarshal(b, &meta) != nil || meta.KPlugin.Id != "org.goromlagche.burnrate" {
+		t.Fatalf("metadata.json: %s", b)
+	}
+}

@@ -1,0 +1,14 @@
+{
+    "KPlugin": {
+        "Id": "org.goromlagche.burnrate",
+        "Name": "burnrate",
+        "Description": "Cost today and quota left for Claude Code, Codex, OpenCode and agy",
+        "Icon": "utilities-system-monitor",
+        "Authors": [{ "Name": "goromlagche" }],
+        "License": "MIT",
+        "Version": "1",
+        "Website": "https://github.com/goromlagche/burnrate"
+    },
+    "KPackageStructure": "Plasma/Applet",
+    "X-Plasma-API-Minimum-Version": "6.0"
+}

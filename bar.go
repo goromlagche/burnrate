@@ -727,6 +727,12 @@ type menubarItem struct {
 	Icon  []byte   `json:"icon"` // black PNG on transparent
 	Tint  string   `json:"tint,omitempty"`
 	Lines []string `json:"lines"` // "---" is a separator
+	// For bars that style the parts themselves (the KDE Plasma widget).
+	Name  string `json:"name"`
+	Glyph string `json:"glyph,omitempty"` // Nerd Font icon
+	Cost  string `json:"cost,omitempty"`  // "$12.40"; empty for quota-only tools
+	Quota string `json:"quota,omitempty"` // "78% 4d"
+	Level string `json:"level"`           // ok, stale, warn, crit
 }
 
 func (r report) menubar() menubarItem {
@@ -737,7 +743,11 @@ func (r report) menubar() menubarItem {
 	if len(r.Quotas) > 0 {
 		parts = append(parts, r.percentText())
 	}
-	m := menubarItem{Title: strings.Join(parts, "  "), Icon: r.PNG, Tint: r.Tint}
+	m := menubarItem{Title: strings.Join(parts, "  "), Icon: r.PNG, Tint: r.Tint,
+		Name: r.Name, Glyph: r.Glyph, Quota: r.percentText(), Level: r.level()}
+	if !r.NoCost {
+		m.Cost = usd(r.Today)
+	}
 	switch r.level() {
 	case "warn":
 		m.Color = fgWarn

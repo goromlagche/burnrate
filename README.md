@@ -2,7 +2,7 @@
 
 <p align="center">
   <b>Today's cost and quota left for Claude Code, Codex, OpenCode and agy — right in your status bar.</b><br>
-  Zero-dependency Go binary for Linux (Waybar, i3status) and macOS (native menu bar).
+  Zero-dependency Go binary for Linux (Waybar, i3status, KDE Plasma) and macOS (native menu bar).
 </p>
 
 <p align="center">
@@ -34,7 +34,7 @@ It follows [`AGENTS.md`](AGENTS.md): checks requirements, installs the binary, a
 
 ### Manual
 
-**Linux** (Waybar or i3status)
+**Linux** (Waybar, i3status or KDE Plasma)
 
 ```sh
 go install github.com/goromlagche/burnrate@v0.4.10
@@ -42,6 +42,8 @@ burnrate install
 ```
 
 Add [`contrib/waybar/config.jsonc`](contrib/waybar/config.jsonc) (and optional [`contrib/waybar/style.css`](contrib/waybar/style.css)) to Waybar. Icons need a [Nerd Font](https://www.nerdfonts.com/).
+
+On **KDE Plasma 6**, `burnrate install` also adds a panel widget: right-click the panel, choose **Add Widgets**, and add **burnrate**.
 
 <details>
 <summary>Arch Linux, Nix, prebuilt binary, or i3status</summary>

@@ -13,6 +13,7 @@ import (
 )
 
 //go:embed contrib/linux/burnrate.service contrib/linux/burnrate.timer contrib/macos/BurnrateBar.swift contrib/macos/burnrate.plist
+//go:embed contrib/plasma/org.goromlagche.burnrate/metadata.json contrib/plasma/org.goromlagche.burnrate/contents/ui/main.qml
 var contrib embed.FS
 
 var (
@@ -20,7 +21,27 @@ var (
 	appDir   = filepath.Join(home, "Library", "Application Support", "burnrate")
 	agent    = filepath.Join(home, "Library", "LaunchAgents", "burnrate.plist")
 	launchID = fmt.Sprintf("gui/%d", os.Getuid())
+	// The KDE Plasma widget, installed for this user only (as kpackagetool6 -i does).
+	plasmoidID  = "org.goromlagche.burnrate"
+	plasmoidDir = filepath.Join(home, ".local", "share", "plasma", "plasmoids", plasmoidID)
 )
+
+// hasPlasma reports whether KDE Plasma is installed, so install can add its widget.
+func hasPlasma() bool {
+	_, err := exec.LookPath("plasmashell")
+	return err == nil || strings.Contains(os.Getenv("XDG_CURRENT_DESKTOP"), "KDE")
+}
+
+// installPlasmoid writes the Plasma widget, pointed at this binary.
+func installPlasmoid(bin string) error {
+	src := "contrib/plasma/" + plasmoidID + "/"
+	for _, f := range []string{"metadata.json", "contents/ui/main.qml"} {
+		if err := writeTemplate(src+f, filepath.Join(plasmoidDir, f), "@BIN@", bin); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 // install runs burnrate every 15 seconds: a systemd user timer on Linux, a menu
 // bar app started at login on macOS. Both point at this binary.
@@ -42,7 +63,16 @@ func install() error {
 		if err := run("systemctl", "--user", "daemon-reload"); err != nil {
 			return err
 		}
-		return run("systemctl", "--user", "enable", "--now", "burnrate.timer")
+		if err := run("systemctl", "--user", "enable", "--now", "burnrate.timer"); err != nil {
+			return err
+		}
+		if hasPlasma() {
+			if err := installPlasmoid(bin); err != nil {
+				return err
+			}
+			fmt.Println("KDE Plasma: right-click the panel, choose Add Widgets, and add \"burnrate\".")
+		}
+		return nil
 	case "darwin":
 		src, bar := filepath.Join(appDir, "BurnrateBar.swift"), filepath.Join(appDir, "burnrate-bar")
 		if err := writeTemplate("contrib/macos/BurnrateBar.swift", src); err != nil {
@@ -66,6 +96,7 @@ func uninstall() error {
 		_ = run("systemctl", "--user", "disable", "--now", "burnrate.timer")
 		os.Remove(filepath.Join(unitDir, "burnrate.service"))
 		os.Remove(filepath.Join(unitDir, "burnrate.timer"))
+		os.RemoveAll(plasmoidDir)
 		return run("systemctl", "--user", "daemon-reload")
 	case "darwin":
 		_ = run("launchctl", "bootout", launchID, agent)

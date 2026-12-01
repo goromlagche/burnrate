@@ -46,12 +46,13 @@ Success prints `installed:` and one line per tool, for example `$12.40 78%` and 
 
 ## 3. Show it in the bar (Linux)
 
-Find the bar: `pgrep -a waybar` or `pgrep -a i3status`. Ask the user before you edit its config.
+Find the bar: `pgrep -a waybar`, `pgrep -a i3status` or `pgrep -a plasmashell`. Ask the user before you edit its config.
 
 Add a module for each tool the user has: Claude Code (`~/.claude`), Codex (`~/.codex`), OpenCode (`~/.local/share/opencode/opencode.db`) and agy (`~/.gemini/antigravity-cli`). A module for a missing tool stays hidden, so extra ones do no harm.
 
 - **Waybar:** copy the modules from [`contrib/waybar/config.jsonc`](contrib/waybar/config.jsonc) into the user's config. Add `"custom/claude"`, `"custom/codex"`, `"custom/opencode"` and `"custom/agy"` to a modules list. If the user's CSS styles modules by id, add `#custom-opencode` and `#custom-agy` next to `#custom-claude`. Reload with `pkill -SIGUSR2 waybar`. The icons need a Nerd Font.
 - **i3status:** set `markup = "pango"` in `general`. Add `read_file` blocks for `~/.cache/burnrate/claude.txt`, `codex.txt`, `opencode.txt` and `agy.txt`, with absolute paths.
+- **KDE Plasma 6:** `burnrate install` already installed the widget. Tell the user to right-click the panel, choose **Add Widgets**, and add **burnrate**. It uses the Plasma theme's colors.
 - **Other bars:** each run writes `~/.cache/burnrate/<tool>.json` as `{"text", "tooltip", "class"}`, for each tool that shows.
 
 macOS needs no step here. The menu bar shows one item per tool.

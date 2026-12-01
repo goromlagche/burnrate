@@ -89,6 +89,10 @@ Copy the modules from [`contrib/waybar/config.jsonc`](../contrib/waybar/config.j
 
 Set `markup = "pango"` in `general`. Add `read_file` blocks for `~/.cache/burnrate/claude.txt`, `codex.txt`, `opencode.txt`, and `agy.txt`, with absolute paths.
 
+### KDE Plasma 6
+
+`burnrate install` writes a panel widget to `~/.local/share/plasma/plasmoids/org.goromlagche.burnrate`. Right-click the panel, choose **Add Widgets**, and add **burnrate**. It runs `burnrate --menubar` every 15 seconds, colors the quota with your Plasma theme, and shows the 7-day table on hover. Click it to refresh. `burnrate uninstall` removes it. After an upgrade, run `burnrate install` again and restart Plasma (`systemctl --user restart plasma-plasmashell`) to load the new widget.
+
 ## Development
 
 ```sh
