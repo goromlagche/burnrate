@@ -181,7 +181,7 @@ func claudeReport(st *State) report {
 }
 
 // tag is the shortest uppercase prefix of name that no other account shares:
-// "W" for work and personal, "WO" and "WI" for work and wife.
+// "W" for work and personal, "WO" and "WR" for work and writing.
 func tag(name string, accounts []claudeAccount) string {
 	upper := []rune(strings.ToUpper(name))
 	for n := 1; n < len(upper); n++ {
@@ -448,7 +448,7 @@ func (r report) table() []string {
 	return lines
 }
 
-// text is the plain line for launchers: "Claude $27.89 78%".
+// text is the plain line for launchers: "Claude $12.40 78%".
 func (r report) text() string {
 	s := r.Name
 	if !r.NoCost {

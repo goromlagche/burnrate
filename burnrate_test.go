@@ -133,12 +133,12 @@ func TestScanDedupAndIncremental(t *testing.T) {
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }
 
 func TestText(t *testing.T) {
-	r := report{Name: "Claude", Today: 27.894, Quotas: []quota{{Percent: 78}}}
-	if got := r.text(); got != "Claude $27.89 78%" {
+	r := report{Name: "Claude", Today: 12.404, Quotas: []quota{{Percent: 78}}}
+	if got := r.text(); got != "Claude $12.40 78%" {
 		t.Fatalf("text = %q", got)
 	}
 	r.Quotas = nil
-	if got := r.text(); got != "Claude $27.89" {
+	if got := r.text(); got != "Claude $12.40" {
 		t.Fatalf("text without quota = %q", got)
 	}
 }
@@ -301,16 +301,16 @@ func TestAccountConfig(t *testing.T) {
 	defer func() { cfg = saved }()
 	t.Setenv("WORK_DIR", filepath.Join(home, ".claude-work"))
 	cfg.ClaudeAccounts = []claudeAccount{
-		{Dir: "$WORK_DIR"},                     // no name: named after the dir
-		{Name: "wife", Dir: "~/.claude-wife"},  // shares a first letter with work
-		{Name: "wife", Dir: "~/.claude-wife2"}, // duplicate name
-		{Name: "empty"},                        // no dir: skipped
+		{Dir: "$WORK_DIR"},                           // no name: named after the dir
+		{Name: "writing", Dir: "~/.claude-writing"},  // shares a first letter with work
+		{Name: "writing", Dir: "~/.claude-writing2"}, // duplicate name
+		{Name: "empty"},                              // no dir: skipped
 	}
 	got := claudeAccounts()
 	want := []claudeAccount{
 		{Name: "claude-work", Dir: filepath.Join(home, ".claude-work")},
-		{Name: "wife", Dir: filepath.Join(home, ".claude-wife")},
-		{Name: "wife-2", Dir: filepath.Join(home, ".claude-wife2")},
+		{Name: "writing", Dir: filepath.Join(home, ".claude-writing")},
+		{Name: "writing-2", Dir: filepath.Join(home, ".claude-writing2")},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("accounts = %+v", got)
@@ -320,12 +320,12 @@ func TestAccountConfig(t *testing.T) {
 			t.Fatalf("account %d = %+v, want %+v", i, got[i], want[i])
 		}
 	}
-	two := []claudeAccount{{Name: "work"}, {Name: "wife"}}
-	if a, b := tag("work", two), tag("wife", two); a != "WO" || b != "WI" {
+	two := []claudeAccount{{Name: "work"}, {Name: "writing"}}
+	if a, b := tag("work", two), tag("writing", two); a != "WO" || b != "WR" {
 		t.Fatalf("tags = %q, %q", a, b)
 	}
-	if got := tag("wife", got); got != "WIFE" {
-		t.Fatalf("tag beside wife-2 = %q, want WIFE", got)
+	if got := tag("writing", got); got != "WRITING" {
+		t.Fatalf("tag beside writing-2 = %q, want WRITING", got)
 	}
 }
 

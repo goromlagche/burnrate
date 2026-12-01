@@ -39,7 +39,7 @@ On macOS, also check `xcode-select -p`. If that fails, ask the user to run `xcod
 "$BURNRATE" install
 ```
 
-Success prints `installed:` and one line per tool, for example `$27.89 78%` and `$2.35 5%`.
+Success prints `installed:` and one line per tool, for example `$12.40 78%` and `$2.35 5%`.
 
 - **Linux:** this starts the systemd user timer `burnrate.timer`. It runs every 15 seconds.
 - **macOS:** this builds the menu bar app and starts it at login. Tell the user to choose **Always Allow** when macOS asks for the `Claude Code-credentials` Keychain item.
@@ -101,7 +101,7 @@ Link burnrate as `burnrate-text`. Under that name it prints one line and ignores
 ```sh
 mkdir -p ~/.local/bin
 ln -sf "$BURNRATE" ~/.local/bin/burnrate-text
-~/.local/bin/burnrate-text ""   # prints: Claude $27.89 78% · Codex $5.27 5%
+~/.local/bin/burnrate-text ""   # prints: Claude $12.40 78% · Codex $2.35 5%
 ```
 
 Then tell the user to add it in Vorssaint. Do not edit Vorssaint's settings yourself:
