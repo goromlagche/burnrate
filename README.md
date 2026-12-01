@@ -11,6 +11,15 @@
   <a href="LICENSE"><img src="https://img.shields.io/github/license/goromlagche/burnrate" alt="MIT license"></a>
 </p>
 
+<p align="center">
+  <img src="docs/demo.gif" alt="burnrate in Waybar, with demo data: the Claude quota rises from 46% in green to 89% in red, then the tooltips for Claude (two accounts), Codex (credits in dollars), OpenCode (budget) and agy (quota)" width="880">
+</p>
+
+<p align="center">
+  One module per tool, in one bar: today's cost, quota used and time to reset.<br>
+  Several Claude accounts, such as work and personal, in one module.
+</p>
+
 <table align="center">
   <tr>
     <td align="center">
