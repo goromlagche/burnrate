@@ -83,4 +83,4 @@ Remove anytime with `burnrate uninstall`.
 
 ---
 
-<sub>Deduplication follows <a href="https://github.com/pingdotgg/t3code">T3 Code</a> and <a href="https://github.com/stablyai/orca">Orca</a>. Icons from <a href="https://www.nerdfonts.com/">Nerd Fonts</a>. Claude, Codex, OpenAI, OpenCode, Antigravity and Gemini are trademarks of their owners. Not affiliated with Anthropic, OpenAI, OpenCode or Google. MIT license.</sub>
+<sub>Made by <a href="https://mrinmoydas.com">Mrinmoy Das</a>. Deduplication follows <a href="https://github.com/pingdotgg/t3code">T3 Code</a> and <a href="https://github.com/stablyai/orca">Orca</a>. Icons from <a href="https://www.nerdfonts.com/">Nerd Fonts</a>. Claude, Codex, OpenAI, OpenCode, Antigravity and Gemini are trademarks of their owners. Not affiliated with Anthropic, OpenAI, OpenCode or Google. MIT license.</sub>
