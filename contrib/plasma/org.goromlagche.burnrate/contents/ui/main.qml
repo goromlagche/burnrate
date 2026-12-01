@@ -13,11 +13,36 @@ PlasmoidItem {
     readonly property string command: "'@BIN@' --menubar"
     property var items: []
     property string error: ""
+    property int hoveredIndex: 0
 
     preferredRepresentation: compactRepresentation
-    toolTipMainText: "burnrate"
-    toolTipSubText: error !== "" ? error : tooltipText()
-    toolTipTextFormat: Text.RichText
+    toolTipItem: tipLoader
+    onExpandedChanged: if (expanded) refresh()
+
+    function refresh() {
+        exec.connectSource(command)
+    }
+
+    // "Weekly: 89% used, resets Sun 20 Dec 16:30, ▲ 2.1× pace"
+    function limitParts(note) {
+        const m = note.match(/^(.*?): (\d+(?:\.\d+)?)% used(?:, (.*))?$/)
+        if (!m) {
+            return null
+        }
+        let tail = m[3] || "", pace = ""
+        const i = tail.indexOf("▲")
+        if (i >= 0) {
+            pace = tail.slice(i)
+            tail = tail.slice(0, i).replace(/,\s*$/, "")
+        }
+        return { label: m[1], pct: parseFloat(m[2]), tail: tail, pace: pace }
+    }
+
+    function pctColor(p) {
+        if (p >= 85) return Kirigami.Theme.negativeTextColor
+        if (p >= 60) return Kirigami.Theme.neutralTextColor
+        return Kirigami.Theme.positiveTextColor
+    }
 
     function levelColor(level) {
         switch (level) {
@@ -28,19 +53,35 @@ PlasmoidItem {
         }
     }
 
-    function htmlEscape(s) {
-        return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
-    }
-
-    function tooltipText() {
-        if (items.length === 0) {
-            return "No tools used yet."
+    function rowCost(row) {
+        for (let j = row.length - 1; j >= 1; j--) {
+            if (row[j].startsWith("$")) {
+                const v = parseFloat(row[j].slice(1))
+                if (!isNaN(v)) return v
+            }
         }
-        return items.map(it => "<pre>" + it.lines.map(l => l === "---" ? "" : htmlEscape(l)).join("\n") + "</pre>").join("")
+        return 0
     }
 
-    function refresh() {
-        exec.connectSource(command)
+    // The table as grid cells: header, days with a spend bar, a rule, the month.
+    function cells(rows) {
+        if (!rows || rows.length === 0) return []
+        const today = Qt.formatDate(new Date(), "MM-dd")
+        const cols = rows[0].length
+        let maxDay = 0
+        rows.forEach(r => { if (r[0] !== "" && r[0] !== "month") maxDay = Math.max(maxDay, rowCost(r)) })
+        const out = []
+        rows.forEach((r, i) => {
+            const header = i === 0 && r[0] === ""
+            const month = r[0] === "month"
+            if (month && i > 0) out.push({ kind: "rule", span: cols + 1 })
+            r.forEach((c, j) => out.push({
+                kind: "text", text: c, right: j > 0, dim: header || (j === 0 && !month && r[0] !== today),
+                bold: month || r[0] === today, small: header
+            }))
+            out.push({ kind: "spark", frac: header || month || maxDay === 0 ? 0 : rowCost(r) / maxDay })
+        })
+        return out
     }
 
     P5Support.DataSource {
@@ -66,10 +107,218 @@ PlasmoidItem {
         onTriggered: root.refresh()
     }
 
+    // One tool: header, the last days, then limits and accounts.
+    component ToolCard: ColumnLayout {
+        id: card
+        required property var tool
+        readonly property color accent: tool.tint || Kirigami.Theme.highlightColor
+        spacing: Kirigami.Units.smallSpacing
+        Layout.maximumWidth: Kirigami.Units.gridUnit * 24
+
+        RowLayout {
+            spacing: Kirigami.Units.smallSpacing
+            PlasmaComponents.Label {
+                visible: !!card.tool.glyph
+                text: card.tool.glyph || ""
+                font.family: "Symbols Nerd Font Mono"
+                font.pointSize: Kirigami.Theme.defaultFont.pointSize * 1.3
+                color: card.accent
+            }
+            PlasmaComponents.Label {
+                text: card.tool.name
+                font.weight: Font.Bold
+                font.pointSize: Kirigami.Theme.defaultFont.pointSize * 1.15
+            }
+            PlasmaComponents.Label {
+                text: card.tool.basis || ""
+                font: Kirigami.Theme.smallFont
+                color: Kirigami.Theme.disabledTextColor
+                Layout.alignment: Qt.AlignBaseline
+            }
+        }
+
+        GridLayout {
+            visible: !!card.tool.rows && card.tool.rows.length > 0
+            Layout.topMargin: Kirigami.Units.smallSpacing
+            columns: card.tool.rows && card.tool.rows.length ? card.tool.rows[0].length + 1 : 1
+            columnSpacing: Kirigami.Units.largeSpacing
+            rowSpacing: 1
+
+            Repeater {
+                model: root.cells(card.tool.rows)
+                delegate: Item {
+                    required property var modelData
+                    Layout.columnSpan: modelData.span || 1
+                    Layout.fillWidth: modelData.kind === "rule"
+                    Layout.alignment: modelData.right ? Qt.AlignRight : Qt.AlignLeft
+                    implicitWidth: modelData.kind === "text" ? label.implicitWidth : modelData.kind === "spark" ? Kirigami.Units.gridUnit * 3 : 1
+                    implicitHeight: modelData.kind === "rule" ? Kirigami.Units.smallSpacing * 2 : label.implicitHeight
+
+                    PlasmaComponents.Label {
+                        id: label
+                        visible: modelData.kind === "text"
+                        anchors.right: modelData.right ? parent.right : undefined
+                        text: modelData.text || ""
+                        font.weight: modelData.bold ? Font.Bold : Font.Normal
+                        font.pointSize: Kirigami.Theme.defaultFont.pointSize * (modelData.small ? 0.85 : 1)
+                        font.features: { "tnum": 1 }
+                        color: modelData.dim ? Kirigami.Theme.disabledTextColor : Kirigami.Theme.textColor
+                    }
+                    Rectangle { // spend bar
+                        visible: modelData.kind === "spark" && modelData.frac > 0
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: Math.max(2, parent.implicitWidth * (modelData.frac || 0))
+                        height: Kirigami.Units.smallSpacing * 1.5
+                        radius: height / 2
+                        color: card.accent
+                        opacity: 0.85
+                    }
+                    Rectangle { // rule above the month
+                        visible: modelData.kind === "rule"
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: parent.width
+                        height: 1
+                        color: Kirigami.Theme.disabledTextColor
+                        opacity: 0.4
+                    }
+                }
+            }
+        }
+
+        Repeater {
+            model: card.tool.notes || []
+            delegate: Loader {
+                id: note
+                required property string modelData
+                readonly property var limit: root.limitParts(modelData)
+                Layout.fillWidth: true
+                Layout.topMargin: modelData === "" ? Kirigami.Units.smallSpacing : 0
+                sourceComponent: modelData === "" ? gap
+                    : limit ? limitRow
+                    : /^[●○] /.test(modelData) ? accountRow
+                    : plainRow
+
+                Component {
+                    id: gap
+                    Item { implicitHeight: 1 }
+                }
+                Component {
+                    id: limitRow
+                    RowLayout {
+                        spacing: Kirigami.Units.smallSpacing
+                        PlasmaComponents.Label {
+                            text: note.limit.label
+                            elide: Text.ElideRight
+                            Layout.preferredWidth: Kirigami.Units.gridUnit * 5
+                            Layout.minimumWidth: Kirigami.Units.gridUnit * 5
+                            Layout.maximumWidth: Kirigami.Units.gridUnit * 5
+                        }
+                        Rectangle { // quota track and fill
+                            Layout.preferredWidth: Kirigami.Units.gridUnit * 5
+                            Layout.minimumWidth: Kirigami.Units.gridUnit * 5
+                            Layout.maximumWidth: Kirigami.Units.gridUnit * 5
+                            Layout.alignment: Qt.AlignVCenter
+                            implicitHeight: Kirigami.Units.smallSpacing * 1.5
+                            radius: height / 2
+                            color: Qt.alpha(Kirigami.Theme.textColor, 0.15)
+                            Rectangle {
+                                width: parent.width * Math.min(1, note.limit.pct / 100)
+                                height: parent.height
+                                radius: parent.radius
+                                color: root.pctColor(note.limit.pct)
+                            }
+                        }
+                        PlasmaComponents.Label {
+                            text: Math.round(note.limit.pct) + "%"
+                            color: root.pctColor(note.limit.pct)
+                            font.features: { "tnum": 1 }
+                            horizontalAlignment: Text.AlignRight
+                            Layout.preferredWidth: Kirigami.Units.gridUnit * 2.2
+                            Layout.minimumWidth: Kirigami.Units.gridUnit * 2.2
+                            Layout.maximumWidth: Kirigami.Units.gridUnit * 2.2
+                            Layout.rightMargin: Kirigami.Units.smallSpacing
+                        }
+                        PlasmaComponents.Label {
+                            text: note.limit.tail
+                            font: Kirigami.Theme.smallFont
+                            color: Kirigami.Theme.disabledTextColor
+                            elide: Text.ElideRight
+                            Layout.maximumWidth: Kirigami.Units.gridUnit * 10
+                        }
+                        PlasmaComponents.Label {
+                            visible: note.limit.pace !== ""
+                            text: note.limit.pace
+                            font: Kirigami.Theme.smallFont
+                            color: Kirigami.Theme.neutralTextColor
+                        }
+                        Item { Layout.fillWidth: true }
+                    }
+                }
+                Component {
+                    id: accountRow
+                    RowLayout {
+                        readonly property bool active: note.modelData.startsWith("●")
+                        readonly property var m: note.modelData.slice(2).match(/^(.*?)(?: \((.*)\))?$/)
+                        spacing: Kirigami.Units.smallSpacing
+                        PlasmaComponents.Label {
+                            text: parent.active ? "●" : "○"
+                            color: parent.active ? card.accent : Kirigami.Theme.disabledTextColor
+                        }
+                        PlasmaComponents.Label {
+                            text: parent.m ? parent.m[1] : note.modelData
+                            font.weight: parent.active ? Font.Bold : Font.Normal
+                            color: parent.active ? Kirigami.Theme.textColor : Kirigami.Theme.disabledTextColor
+                        }
+                        PlasmaComponents.Label {
+                            visible: !!(parent.m && parent.m[2])
+                            text: parent.m && parent.m[2] ? parent.m[2] : ""
+                            font: Kirigami.Theme.smallFont
+                            color: Kirigami.Theme.disabledTextColor
+                        }
+                        Item { Layout.fillWidth: true }
+                    }
+                }
+                Component {
+                    id: plainRow
+                    PlasmaComponents.Label {
+                        text: note.modelData
+                        font: note.modelData.startsWith("Updated") || note.modelData.endsWith(":") ? Kirigami.Theme.smallFont : Kirigami.Theme.defaultFont
+                        color: note.modelData.startsWith("Updated") ? Kirigami.Theme.disabledTextColor : Kirigami.Theme.textColor
+                        elide: Text.ElideRight
+                        Layout.maximumWidth: Kirigami.Units.gridUnit * 24
+                    }
+                }
+            }
+        }
+    }
+
+    // Hover: the card of the tool under the pointer.
+    Item {
+        id: tipLoader
+        implicitWidth: tipCard.implicitWidth + Kirigami.Units.largeSpacing * 2
+        implicitHeight: tipCard.implicitHeight + Kirigami.Units.largeSpacing * 2
+        Loader {
+            id: tipCard
+            x: Kirigami.Units.largeSpacing
+            y: Kirigami.Units.largeSpacing
+            active: root.items.length > 0 || root.error !== ""
+            sourceComponent: root.items.length > 0 ? oneCard : errorLabel
+            Component {
+                id: oneCard
+                ToolCard { tool: root.items[Math.min(root.hoveredIndex, root.items.length - 1)] }
+            }
+            Component {
+                id: errorLabel
+                PlasmaComponents.Label { text: root.error }
+            }
+        }
+    }
+
     compactRepresentation: MouseArea {
         Layout.minimumWidth: row.implicitWidth
         Layout.preferredWidth: row.implicitWidth
-        onClicked: root.refresh()
+        hoverEnabled: true
+        onClicked: root.expanded = !root.expanded
 
         RowLayout {
             id: row
@@ -86,8 +335,11 @@ PlasmoidItem {
                 model: root.items
                 delegate: RowLayout {
                     required property var modelData
+                    required property int index
                     spacing: Kirigami.Units.smallSpacing
-
+                    HoverHandler {
+                        onHoveredChanged: if (hovered) root.hoveredIndex = index
+                    }
                     PlasmaComponents.Label {
                         text: modelData.glyph || modelData.name
                         font.family: modelData.glyph ? "Symbols Nerd Font Mono" : Kirigami.Theme.defaultFont.family
@@ -107,9 +359,25 @@ PlasmoidItem {
         }
     }
 
-    fullRepresentation: PlasmaComponents.Label {
-        text: root.error !== "" ? root.error : root.tooltipText()
-        textFormat: Text.RichText
-        padding: Kirigami.Units.largeSpacing
+    // Click: every tool's card.
+    fullRepresentation: ColumnLayout {
+        Layout.minimumWidth: Kirigami.Units.gridUnit * 18
+        Layout.preferredWidth: implicitWidth
+        Layout.preferredHeight: implicitHeight
+        spacing: Kirigami.Units.largeSpacing * 2
+
+        PlasmaComponents.Label {
+            visible: root.error !== "" || root.items.length === 0
+            text: root.error !== "" ? root.error : "No tools used yet."
+            Layout.margins: Kirigami.Units.largeSpacing
+        }
+        Repeater {
+            model: root.items
+            delegate: ToolCard {
+                required property var modelData
+                tool: modelData
+                Layout.margins: Kirigami.Units.largeSpacing
+            }
+        }
     }
 }

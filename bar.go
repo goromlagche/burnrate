@@ -728,11 +728,14 @@ type menubarItem struct {
 	Tint  string   `json:"tint,omitempty"`
 	Lines []string `json:"lines"` // "---" is a separator
 	// For bars that style the parts themselves (the KDE Plasma widget).
-	Name  string `json:"name"`
-	Glyph string `json:"glyph,omitempty"` // Nerd Font icon
-	Cost  string `json:"cost,omitempty"`  // "$12.40"; empty for quota-only tools
-	Quota string `json:"quota,omitempty"` // "78% 4d"
-	Level string `json:"level"`           // ok, stale, warn, crit
+	Name  string     `json:"name"`
+	Glyph string     `json:"glyph,omitempty"` // Nerd Font icon
+	Cost  string     `json:"cost,omitempty"`  // "$12.40"; empty for quota-only tools
+	Quota string     `json:"quota,omitempty"` // "78% 4d"
+	Level string     `json:"level"`           // ok, stale, warn, crit
+	Basis string     `json:"basis"`
+	Rows  [][]string `json:"rows,omitempty"`  // header (first cell ""), days, then "month"
+	Notes []string   `json:"notes,omitempty"` // limits, accounts, "Updated …"; "" separates groups
 }
 
 func (r report) menubar() menubarItem {
@@ -744,7 +747,8 @@ func (r report) menubar() menubarItem {
 		parts = append(parts, r.percentText())
 	}
 	m := menubarItem{Title: strings.Join(parts, "  "), Icon: r.PNG, Tint: r.Tint,
-		Name: r.Name, Glyph: r.Glyph, Quota: r.percentText(), Level: r.level()}
+		Name: r.Name, Glyph: r.Glyph, Quota: r.percentText(), Level: r.level(),
+		Basis: r.basis(), Rows: r.Rows, Notes: r.Notes}
 	if !r.NoCost {
 		m.Cost = usd(r.Today)
 	}
