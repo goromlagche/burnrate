@@ -36,12 +36,12 @@ It follows [`AGENTS.md`](AGENTS.md): it checks the requirements, installs, and a
 
 ### Manual
 
-Requires Go 1.22 or later.
+With Go 1.22 or later, use `go install` as below. Without Go, download a binary for Linux or macOS (amd64 or arm64) from the [latest release](https://github.com/goromlagche/burnrate/releases/latest), put `burnrate` on your `PATH`, and run `burnrate install`.
 
 **Linux**
 
 ```sh
-go install github.com/goromlagche/burnrate@v0.4.1
+go install github.com/goromlagche/burnrate@v0.4.2
 burnrate install
 ```
 
@@ -60,7 +60,7 @@ Set `markup = "pango"` in `general`. Add `read_file` blocks for `~/.cache/burnra
 
 ```sh
 xcode-select --install   # once, to build the menu bar app
-go install github.com/goromlagche/burnrate@v0.4.1
+go install github.com/goromlagche/burnrate@v0.4.2
 burnrate install
 ```
 

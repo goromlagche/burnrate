@@ -120,8 +120,14 @@ func subcommand(name string) {
 	os.Exit(0)
 }
 
-// version reports the module version, or the commit for a local build.
+// buildVersion is set by release builds (GoReleaser ldflags).
+var buildVersion string
+
+// version reports the release version, the module version, or the commit for a local build.
 func version() string {
+	if buildVersion != "" {
+		return buildVersion
+	}
 	info, ok := debug.ReadBuildInfo()
 	if !ok {
 		return "unknown"

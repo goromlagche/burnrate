@@ -1,0 +1,31 @@
+version: 2
+project_name: burnrate
+
+before:
+  hooks:
+    - go vet ./...
+    - go test ./...
+
+builds:
+  - env:
+      - CGO_ENABLED=0
+    goos: [linux, darwin]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags:
+      - -s -w -X main.buildVersion=v{{ .Version }}
+
+archives:
+  - formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files: [LICENSE, README.md]
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  disable: true
+
+# Release notes are written by hand with `gh release create`. Keep them; only add the binaries.
+release:
+  mode: keep-existing
