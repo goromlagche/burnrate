@@ -193,7 +193,7 @@ func main() {
 			fmt.Fprintln(os.Stderr, "write bar:", err)
 			os.Exit(1)
 		}
-		if err := writeAtomic(filepath.Join(cacheDir, name+".txt"), []byte(r.pango()+"\n")); err != nil {
+		if err := writeAtomic(filepath.Join(cacheDir, name+".txt"), []byte(r.i3text()+"\n")); err != nil {
 			fmt.Fprintln(os.Stderr, "write bar:", err)
 			os.Exit(1)
 		}

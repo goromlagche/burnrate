@@ -361,6 +361,13 @@ func (r report) pango() string {
 	return out
 }
 
+// i3text is the line for i3status read_file. i3status colors a whole block
+// green ("good") by default, so the plain parts get the usual bar text color;
+// the status spans inside keep their own colors. Waybar uses its CSS instead.
+func (r report) i3text() string {
+	return `<span foreground="#ebdbb2">` + r.pango() + `</span>`
+}
+
 // Waybar custom module output with return-type json.
 type waybarBlock struct {
 	Text    string `json:"text"`

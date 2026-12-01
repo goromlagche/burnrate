@@ -734,3 +734,12 @@ func TestPangoThemeColors(t *testing.T) {
 		t.Fatalf("pango = %q", got)
 	}
 }
+
+// TestI3Text: the i3status line sets a text color, so i3status's default
+// "good" green does not tint the cost.
+func TestI3Text(t *testing.T) {
+	r := report{Name: "Codex", Glyph: "x", Today: 2.35, Quotas: []quota{{Percent: 18}}}
+	if got := r.i3text(); !strings.HasPrefix(got, `<span foreground="#ebdbb2">`) || !strings.HasSuffix(got, "</span>") {
+		t.Fatalf("i3text = %q", got)
+	}
+}
