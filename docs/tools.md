@@ -2,6 +2,14 @@
 
 ## Quotas and colors
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="anatomy.png">
+    <source media="(prefers-color-scheme: light)" srcset="anatomy-light.png">
+    <img src="anatomy-light.png" alt="Anatomy of a burnrate status bar pill: tool icon, today's estimated cost, Claude account tag, 5h session quota percent, pace warning triangle, and time to reset" width="640">
+  </picture>
+</p>
+
 - **Today's cost** is estimated at API list prices. It is not your bill.
 - **Quota used (%)** shows what you spend from now, and the time until it resets (`19% 4h`, or days for weekly/monthly windows: `88% 2d`). Hover or click to see every limit.
   - Inside your plan: the 5-hour session limit (consistent across Claude, Codex, and agy). If a weekly limit reaches `85%` and exceeds the session limit, the bar promotes the weekly limit automatically.

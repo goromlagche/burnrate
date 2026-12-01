@@ -12,21 +12,13 @@
 </p>
 
 <p align="center">
-  <img src="docs/demo.gif" alt="burnrate demo: agent-driven install in Claude Code, Waybar pills lighting up with 5h session limits and pace warnings, and click tooltips with spend sparkbars and quota progress bars for Claude and agy" width="880">
+  <img src="docs/demo.gif" alt="burnrate demo: agent-driven install in Claude Code, Waybar pills lighting up with 5h session limits and pace warnings, token-by-token bar breakdown, and click tooltips with spend sparkbars and quota progress bars for Claude and agy" width="880">
 </p>
 
 - **Four agents, one bar** — Claude Code, Codex, OpenCode, and agy. Missing or idle tools stay hidden.
 - **Cost + quota at a glance** — today's estimated spend, 5h session limit (auto-promoting weekly at ≥85%), `▲` pace warnings, and hover tooltips with sparkbars and progress bars.
 - **Multi-account Claude** — work and personal in one module; automatically follows the account you last prompted.
 - **Local & private** — reads your local logs incrementally, deduplicates resumed/forked sessions, and never stores or refreshes tokens.
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/anatomy.png">
-    <source media="(prefers-color-scheme: light)" srcset="docs/anatomy-light.png">
-    <img src="docs/anatomy-light.png" alt="Anatomy of a burnrate status bar pill: tool icon, today's estimated cost, Claude account tag, 5h session quota percent, pace warning triangle, and time to reset" width="640">
-  </picture>
-</p>
 
 ## Install
 
