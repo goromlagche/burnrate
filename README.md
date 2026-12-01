@@ -37,7 +37,7 @@ It follows [`AGENTS.md`](AGENTS.md): checks requirements, installs the binary, a
 **Linux** (Waybar, i3status or KDE Plasma)
 
 ```sh
-go install github.com/goromlagche/burnrate@v0.5.0
+go install github.com/goromlagche/burnrate@v0.5.1
 burnrate install
 ```
 
@@ -59,7 +59,7 @@ On **KDE Plasma 6**, `burnrate install` also adds a panel widget: right-click th
 
 ```sh
 xcode-select --install   # once, to compile the Swift menu bar app
-go install github.com/goromlagche/burnrate@v0.5.0
+go install github.com/goromlagche/burnrate@v0.5.1
 burnrate install
 ```
 
