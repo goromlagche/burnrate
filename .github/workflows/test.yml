@@ -16,3 +16,42 @@ jobs:
       - run: sudo apt-get install -y sqlite3 # the OpenCode tests call it
       - run: go vet ./...
       - run: go test -race ./...
+
+  # No one tests on a Mac by hand, so CI runs the macOS install end to end.
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - run: go vet ./...
+      - run: go test -race ./...
+      - run: go build -o burnrate .
+      - run: ./burnrate --version
+      - name: Menu bar JSON
+        run: |
+          mkdir -p ~/.claude/projects
+          ./burnrate --menubar | tee menubar.json
+          python3 -c "import json; items = json.load(open('menubar.json')); assert items and items[0]['title'].startswith('$'), items"
+      - name: Install compiles the menu bar app and starts it
+        run: |
+          ./burnrate install
+          sleep 10
+          launchctl print "gui/$(id -u)/burnrate" | grep -E "state|pid"
+          pgrep -fl burnrate-bar
+      - name: Screenshot of the menu bar
+        if: always()
+        continue-on-error: true
+        run: screencapture -x menubar.png
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-menubar
+          path: menubar.png
+          if-no-files-found: ignore
+      - name: Uninstall
+        if: always()
+        run: |
+          ./burnrate uninstall
+          test ! -e ~/Library/LaunchAgents/burnrate.plist
