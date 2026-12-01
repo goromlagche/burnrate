@@ -1,6 +1,6 @@
 # Maintainer: goromlagche (https://github.com/goromlagche)
 pkgname=burnrate-bin
-pkgver=0.4.4
+pkgver=0.4.5
 pkgrel=1
 pkgdesc="Claude Code, Codex, OpenCode and agy cost and quota in your status bar"
 arch=('x86_64' 'aarch64')
@@ -15,8 +15,8 @@ optdepends=('waybar: show the modules'
 install=burnrate-bin.install
 source_x86_64=("$url/releases/download/v$pkgver/burnrate_${pkgver}_linux_amd64.tar.gz")
 source_aarch64=("$url/releases/download/v$pkgver/burnrate_${pkgver}_linux_arm64.tar.gz")
-sha256sums_x86_64=('f2b557d84c5845d42a5930c05bf55cc905234134b52a47b312fcf29dd2e509ad')
-sha256sums_aarch64=('7b76ec0dd36620ae55c71eb3a4fb4f2632990a8b19846b444adb58286ce48953')
+sha256sums_x86_64=('e9bf246d8189d69dbd2d85030ffa08663295c1d95141aad01655d730b39a6a54')
+sha256sums_aarch64=('4276b4a27fd77827b113f2178cbe751f6e3de9ea06dc4b6bfc9711c6acf500bd')
 
 package() {
   install -Dm755 burnrate "$pkgdir/usr/bin/burnrate"
