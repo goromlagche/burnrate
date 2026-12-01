@@ -8,19 +8,35 @@ Follow these steps when a user asks you to install burnrate. Ask before you edit
 - Do not guess the Codex credit price. Ask the user.
 - Stop and report if a step fails. Do not work around it.
 
-## 1. Check
+## 1. Install the binary
+
+Use the first option that fits. Do not install Go only for this.
+
+- **Go 1.22 or later is installed** (`go version`):
+  ```sh
+  go install github.com/goromlagche/burnrate@latest
+  BURNRATE="$(go env GOPATH)/bin/burnrate"
+  ```
+- **Arch Linux** (`command -v pacman`): build the package from the repo.
+  ```sh
+  git clone --depth 1 https://github.com/goromlagche/burnrate /tmp/burnrate-src
+  cd /tmp/burnrate-src/contrib/arch && makepkg -si
+  BURNRATE=/usr/bin/burnrate
+  ```
+  `makepkg -si` asks for the user's sudo password. Let the user run it.
+- **Nix** (`command -v nix`):
+  ```sh
+  nix profile install github:goromlagche/burnrate
+  BURNRATE="$(command -v burnrate)"
+  ```
+- **Otherwise:** download the release tarball for the system (`uname -s`, `uname -m`: linux or darwin, amd64 or arm64) from https://github.com/goromlagche/burnrate/releases/latest, check it against `checksums.txt`, and put `burnrate` in `~/.local/bin`. Set `BURNRATE=~/.local/bin/burnrate`.
+
+On macOS, also check `xcode-select -p`. If that fails, ask the user to run `xcode-select --install`: the menu bar app is built on install.
+
+## 2. Start it
 
 ```sh
-go version   # needs 1.22 or later
-```
-
-If Go is missing, ask the user to install it. On macOS, also check `xcode-select -p`. If that fails, ask the user to run `xcode-select --install`.
-
-## 2. Install
-
-```sh
-go install github.com/goromlagche/burnrate@latest
-"$(go env GOPATH)/bin/burnrate" install
+"$BURNRATE" install
 ```
 
 Success prints `installed:` and one line per tool, for example `$27.89 78%` and `$2.35 5%`.
@@ -84,7 +100,7 @@ Link burnrate as `burnrate-text`. Under that name it prints one line and ignores
 
 ```sh
 mkdir -p ~/.local/bin
-ln -sf "$(command -v burnrate || echo "$(go env GOPATH)/bin/burnrate")" ~/.local/bin/burnrate-text
+ln -sf "$BURNRATE" ~/.local/bin/burnrate-text
 ~/.local/bin/burnrate-text ""   # prints: Claude $27.89 78% · Codex $5.27 5%
 ```
 
@@ -98,7 +114,7 @@ Then tell the user to add it in Vorssaint. Do not edit Vorssaint's settings your
 ## 8. Verify
 
 ```sh
-"$(go env GOPATH)/bin/burnrate" --json | head -20
+"$BURNRATE" --json | head -20
 ```
 
 Expect `days`, `claude`, `codex` and `agy` keys. The quota fields can be empty if the user is not logged in to a tool. `ls ~/.cache/burnrate/` shows one `.json` file per tool on the bar.
@@ -106,5 +122,5 @@ Expect `days`, `claude`, `codex` and `agy` keys. The quota fields can be empty i
 ## Remove
 
 ```sh
-"$(go env GOPATH)/bin/burnrate" uninstall
+"$BURNRATE" uninstall
 ```
