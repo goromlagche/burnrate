@@ -21,7 +21,11 @@
 - **Local & private** — reads your local logs incrementally, deduplicates resumed/forked sessions, and never stores or refreshes tokens.
 
 <p align="center">
-  <img src="docs/anatomy.png" alt="Anatomy of a burnrate status bar pill: tool icon, today's estimated cost, Claude account tag, 5h session quota percent, pace warning triangle, and time to reset" width="640">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/anatomy.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/anatomy-light.png">
+    <img src="docs/anatomy-light.png" alt="Anatomy of a burnrate status bar pill: tool icon, today's estimated cost, Claude account tag, 5h session quota percent, pace warning triangle, and time to reset" width="640">
+  </picture>
 </p>
 
 ## Install
