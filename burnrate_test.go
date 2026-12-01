@@ -166,8 +166,8 @@ func TestClaudeQuota(t *testing.T) {
 	if len(c.Limits) != 3 || c.Limits[2].Name != "Weekly (Fable)" || !near(c.Used, 10) || !near(c.Percent, 2) {
 		t.Fatalf("quota = %+v", c)
 	}
-	if r := claudeReport(st); r.percentText() != "5% 3d" {
-		t.Fatalf("bar = %q, want 5%% 3d (the fullest weekly limit and its reset)", r.percentText())
+	if r := claudeReport(st); r.percentText() != "1% 1h" {
+		t.Fatalf("bar = %q, want 1%% 1h (the 5h session limit and its reset)", r.percentText())
 	}
 }
 
@@ -178,9 +178,9 @@ func TestLimitPastReset(t *testing.T) {
 		{Kind: "weekly_scoped", Name: "Weekly (Fable)", Percent: 10, ResetsAt: now.Add(time.Hour)},
 	}}}}
 	r := claudeReport(st)
-	// The weekly limit has reset, and the session limit never counts on the bar.
-	if r.percentText() != "10% 1h" {
-		t.Fatalf("bar = %q, want 10%% 1h", r.percentText())
+	// The weekly limit has reset; the bar shows the active 5h session limit.
+	if r.percentText() != "70% 1h" {
+		t.Fatalf("bar = %q, want 70%% 1h", r.percentText())
 	}
 	if !strings.HasPrefix(r.Notes[0], "Weekly: 0% used, reset ") {
 		t.Fatalf("note = %q", r.Notes[0])
@@ -354,10 +354,11 @@ func TestAccountsHint(t *testing.T) {
 
 func TestPool(t *testing.T) {
 	soon := now.Add(time.Hour)
+	weekReset := now.Add(3 * 24 * time.Hour)
 	limits := func(session, weekly float64) []PlanLimit {
 		return []PlanLimit{
 			{Kind: "session", Percent: session, ResetsAt: soon},
-			{Kind: "weekly_all", Percent: weekly, ResetsAt: soon},
+			{Kind: "weekly_all", Percent: weekly, ResetsAt: weekReset},
 		}
 	}
 	for _, tc := range []struct {
@@ -365,14 +366,17 @@ func TestPool(t *testing.T) {
 		q        ClaudeQuota
 		percent  float64
 		resetsAt time.Time // zero for credits, which have no reset time
+		win      time.Duration
 	}{
-		{"inside the plan: weekly", ClaudeQuota{Limits: limits(70, 40), Limit: 500, Percent: 0}, 40, soon},
-		{"weekly used up: credits", ClaudeQuota{Limits: limits(0, 100), Limit: 500, Percent: 12}, 12, time.Time{}},
-		{"session used up: credits", ClaudeQuota{Limits: limits(100, 40), Limit: 500, Percent: 3}, 3, time.Time{}},
-		{"used up, no credits: blocked until the reset", ClaudeQuota{Limits: limits(100, 40)}, 100, soon},
+		{"inside the plan: session", ClaudeQuota{Limits: limits(70, 40), Limit: 500, Percent: 0}, 70, soon, sessionWindow},
+		{"weekly critical overrides session", ClaudeQuota{Limits: limits(20, 88), Limit: 500, Percent: 0}, 88, weekReset, weeklyWindow},
+		{"session higher than critical weekly", ClaudeQuota{Limits: limits(92, 88), Limit: 500, Percent: 0}, 92, soon, sessionWindow},
+		{"weekly used up: credits", ClaudeQuota{Limits: limits(0, 100), Limit: 500, Percent: 12}, 12, time.Time{}, 0},
+		{"session used up: credits", ClaudeQuota{Limits: limits(100, 40), Limit: 500, Percent: 3}, 3, time.Time{}, 0},
+		{"used up, no credits: blocked until the reset", ClaudeQuota{Limits: limits(100, 40)}, 100, soon, 0},
 	} {
-		if p, at := tc.q.pool(); !near(p, tc.percent) || !at.Equal(tc.resetsAt) {
-			t.Errorf("%s: pool = %v, %v; want %v, %v", tc.name, p, at, tc.percent, tc.resetsAt)
+		if p, at, win := tc.q.pool(); !near(p, tc.percent) || !at.Equal(tc.resetsAt) || win != tc.win {
+			t.Errorf("%s: pool = %v, %v, %v; want %v, %v, %v", tc.name, p, at, win, tc.percent, tc.resetsAt, tc.win)
 		}
 	}
 	r := report{Name: "Claude", Today: 1, Quotas: []quota{{Tag: "W", Percent: 12, ResetsAt: now.Add(4*24*time.Hour + time.Hour)}}}
@@ -380,15 +384,26 @@ func TestPool(t *testing.T) {
 		t.Fatalf("text = %q", got)
 	}
 
-	// Codex: weekly from the logs, credits once it is used up.
-	st := &State{Days: map[string]*Day{}, Codex: CodexQuota{UsedPercent: 30, ResetsAt: soon.Unix(), SeenAt: now},
-		Spend: CodexSpend{Limit: 25000, Used: 500, Percent: 2, FetchedAt: now}}
+	// Codex: session from the logs, weekly promoted at >=85%, credits once used up.
+	st := &State{
+		Days: map[string]*Day{},
+		Codex: CodexQuota{
+			UsedPercent: 40, WindowMinutes: 10080, ResetsAt: weekReset.Unix(),
+			Secondary: &CodexWindow{UsedPercent: 30, WindowMinutes: 300, ResetsAt: soon.Unix()},
+			SeenAt:    now,
+		},
+		Spend: CodexSpend{Limit: 25000, Used: 500, Percent: 2, FetchedAt: now},
+	}
 	if got := codexReport(st).percentText(); got != "30% 1h" {
-		t.Fatalf("codex inside the plan = %q", got)
+		t.Fatalf("codex inside the plan = %q, want 30%% 1h", got)
+	}
+	st.Codex.UsedPercent = 88
+	if got := codexReport(st).percentText(); got != "88%▲ 3d" {
+		t.Fatalf("codex weekly critical = %q, want 88%%▲ 3d", got)
 	}
 	st.Codex.UsedPercent = 100
 	if got := codexReport(st).percentText(); got != "2%" {
-		t.Fatalf("codex weekly used up = %q", got)
+		t.Fatalf("codex weekly used up = %q, want 2%%", got)
 	}
 }
 
@@ -789,5 +804,51 @@ func TestWaybarTooltipMarkup(t *testing.T) {
 		if strings.Contains(line, "<span") || strings.Contains(line, "<b>") {
 			t.Fatalf("menubar line has Pango markup: %q", line)
 		}
+	}
+}
+
+func TestPaceWarning(t *testing.T) {
+	// 1h into a 5h session window (20% elapsed).
+	reset := now.Add(4 * time.Hour)
+	if _, lvl := paceStatus(18, reset, sessionWindow); lvl != "" {
+		t.Fatalf("below floor: got %q, want empty", lvl)
+	}
+	if _, lvl := paceStatus(25, reset, sessionWindow); lvl != "" {
+		t.Fatalf("normal pace: got %q, want empty", lvl)
+	}
+	if ratio, lvl := paceStatus(35, reset, sessionWindow); lvl != "warn" || !near(ratio, 1.75) {
+		t.Fatalf("warn pace: got %.2f %q, want 1.75 warn", ratio, lvl)
+	}
+	if ratio, lvl := paceStatus(48, reset, sessionWindow); lvl != "crit" || !near(ratio, 2.4) {
+		t.Fatalf("crit pace: got %.2f %q, want 2.40 crit", ratio, lvl)
+	}
+	if _, lvl := paceStatus(100, reset, sessionWindow); lvl != "" {
+		t.Fatalf("capped at 100%%: got %q, want empty", lvl)
+	}
+
+	// Bar text, Pango markup, and tooltip rendering.
+	q := quota{Percent: 48, ResetsAt: reset, Window: sessionWindow}
+	if got := q.text(); got != "48%▲ 4h" {
+		t.Fatalf("text = %q, want 48%%▲ 4h", got)
+	}
+	r := report{
+		Name:   "agy",
+		NoCost: true,
+		Glyph:  "✦",
+		Quotas: []quota{q},
+		Notes:  []string{limitNote("Gemini", 48, reset, sessionWindow)},
+	}
+	wantBar := `<span foreground="` + fgGood + `">48%</span><span foreground="` + fgBad + `">▲</span><span foreground="` + fgGood + `"> 4h</span>`
+	if got := r.pango(); !strings.Contains(got, wantBar) {
+		t.Fatalf("pango = %q, want %q", got, wantBar)
+	}
+	wantTip := `<span size="small" foreground="` + fgBad + `">▲ 2.4× pace</span>`
+	if got := r.waybar().Tooltip; !strings.Contains(got, wantTip) {
+		t.Fatalf("tooltip missing %q\ngot:\n%s", wantTip, got)
+	}
+	// Stale quota suppresses the pace marker.
+	q.Stale = true
+	if got := q.text(); got != "48%? 4h" {
+		t.Fatalf("stale text = %q, want 48%%? 4h", got)
 	}
 }

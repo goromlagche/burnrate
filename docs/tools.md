@@ -3,11 +3,11 @@
 ## Quotas and colors
 
 - **Today's cost** is estimated at API list prices. It is not your bill.
-- **Quota used (%)** shows what you spend from now, and the time until it resets (`19% 4d`, or hours in the last day: `19% 5h`). Hover or click to see every limit.
-  - Inside your plan: the fullest weekly limit, e.g. `19% 4d`.
+- **Quota used (%)** shows what you spend from now, and the time until it resets (`19% 4h`, or days for weekly/monthly windows: `88% 2d`). Hover or click to see every limit.
+  - Inside your plan: the 5-hour session limit (consistent across Claude, Codex, and agy). If a weekly limit reaches `85%` and exceeds the session limit, the bar promotes the weekly limit automatically.
   - A limit used up, with credits on: the monthly credits, e.g. `12% 11d`. Claude does not report when its credits reset, so they show the percent only.
   - A limit used up, with credits off: `100%` in red, with the time until it resets.
-  - The 5-hour session limit counts only once it is used up.
+  - **Pace warning (`▲`):** when usage is running meaningfully ahead of elapsed time in the window (`>= 1.5×` pace in amber, `>= 2.0×` in red), a `▲` appears next to the percent (`48%▲ 4h`) and the tooltip shows the multiplier (e.g. `▲ 2.4× pace`).
 - **History** on hover or click: the last 7 days (with inline spend sparkbars) and the month total.
 - **Colors:** green below 60%, amber below 85%, red above. Grey with `?` when the quota could not be read for 30 minutes (for example, an expired login).
 - **Click** refreshes immediately. Otherwise the bar updates every 15 seconds.

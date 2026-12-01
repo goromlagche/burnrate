@@ -52,9 +52,15 @@ type report struct {
 type quota struct {
 	Tag      string // account, when there are several
 	Percent  float64
-	ResetsAt time.Time // zero when unknown
+	ResetsAt time.Time     // zero when unknown
+	Window   time.Duration // rolling window length for pace warnings; 0 disables
 	Stale    bool
 }
+
+const (
+	sessionWindow = 5 * time.Hour
+	weeklyWindow  = 7 * 24 * time.Hour
+)
 
 func todayUsage(st *State) *Day {
 	if d := st.Days[today]; d != nil {
@@ -131,7 +137,7 @@ func claudeReport(st *State) report {
 		}
 		if a == active {
 			q := quota{Stale: time.Since(c.FetchedAt) > apiStale}
-			q.Percent, q.ResetsAt = c.pool()
+			q.Percent, q.ResetsAt, q.Window = c.pool()
 			if multi {
 				q.Tag = tag(a.Name, accounts)
 			}
@@ -152,7 +158,7 @@ func claudeReport(st *State) report {
 			r.Notes = append(r.Notes, title)
 		}
 		for _, l := range c.Limits {
-			r.Notes = append(r.Notes, limitNote(l.Name, l.Percent, l.ResetsAt))
+			r.Notes = append(r.Notes, limitNote(l.Name, l.Percent, l.ResetsAt, l.window()))
 		}
 		if c.Limit > 0 {
 			r.Notes = append(r.Notes, creditsNote+fmt.Sprintf("%s / %s used", usd(c.Used), usd(c.Limit)))
@@ -178,32 +184,52 @@ func tag(name string, accounts []claudeAccount) string {
 	return string(upper)
 }
 
-// pool is the percent of what you spend from now, and whether that is credits:
+func (l PlanLimit) window() time.Duration {
+	if l.Kind == "session" {
+		return sessionWindow
+	}
+	return weeklyWindow
+}
+
+// pool is the percent of what you spend from now, its reset time, and its window:
 //
-//	no limit used up           → the fullest weekly limit
-//	a limit used up, credits   → the monthly credits, which pay from then on
+//	a limit used up, credits    → the monthly credits, which pay from then on
 //	a limit used up, no credits → 100%: you are blocked until it resets
-//
-// The 5-hour session limit counts only once used up: it resets too often to watch.
-func (c ClaudeQuota) pool() (percent float64, resetsAt time.Time) {
-	var blockedUntil time.Time
+//	weekly >= 85% and > session → the fullest weekly limit (critical override)
+//	otherwise                   → the 5-hour session limit (or weekly if none)
+func (c ClaudeQuota) pool() (percent float64, resetsAt time.Time, win time.Duration) {
+	var (
+		blockedUntil time.Time
+		hasSession   bool
+		sessPct      float64
+		sessReset    time.Time
+		hasWeekly    bool
+		weekPct      float64
+		weekReset    time.Time
+	)
 	for _, l := range c.Limits {
 		p := current(l.Percent, l.ResetsAt)
 		if p >= 100 && l.ResetsAt.After(blockedUntil) {
 			blockedUntil = l.ResetsAt
 		}
-		if l.Kind != "session" && (p > percent || resetsAt.IsZero()) {
-			percent, resetsAt = p, l.ResetsAt
+		if l.Kind == "session" {
+			hasSession, sessPct, sessReset = true, p, l.ResetsAt
+		} else if !hasWeekly || p > weekPct {
+			hasWeekly, weekPct, weekReset = true, p, l.ResetsAt
 		}
 	}
 	switch {
 	case !blockedUntil.IsZero() && c.Limit > 0:
 		// The credits API gives no reset time.
-		return c.Percent, time.Time{}
+		return c.Percent, time.Time{}, 0
 	case !blockedUntil.IsZero():
-		return 100, blockedUntil
+		return 100, blockedUntil, 0
+	case hasWeekly && (!hasSession || (weekPct >= 85 && weekPct > sessPct)):
+		return weekPct, weekReset, weeklyWindow
+	case hasSession:
+		return sessPct, sessReset, sessionWindow
 	}
-	return percent, resetsAt
+	return 0, time.Time{}, 0
 }
 
 // creditsNote labels the monthly credits, which pay only for use past the plan limits.
@@ -218,15 +244,47 @@ func current(percent float64, resetsAt time.Time) float64 {
 	return percent
 }
 
-func limitNote(name string, percent float64, resetsAt time.Time) string {
+// paceStatus reports the burn pace ratio ("2.1×") and severity ("warn" or "crit")
+// when usage is running meaningfully ahead of elapsed time in the window.
+func paceStatus(percent float64, resetsAt time.Time, win time.Duration) (float64, string) {
+	if win <= 0 || resetsAt.IsZero() || now.After(resetsAt) || percent < 20 || percent >= 100 {
+		return 0, ""
+	}
+	elapsedPct := float64(win-resetsAt.Sub(now)) / float64(win) * 100
+	if elapsedPct < 5 {
+		if percent < 35 {
+			return 0, ""
+		}
+		elapsedPct = 5
+	}
+	ratio := percent / elapsedPct
+	if percent-elapsedPct < 15 || ratio < 1.5 {
+		return 0, ""
+	}
+	if ratio > 9.9 {
+		ratio = 9.9
+	}
+	if ratio >= 2.0 {
+		return ratio, "crit"
+	}
+	return ratio, "warn"
+}
+
+func limitNote(name string, percent float64, resetsAt time.Time, win time.Duration) string {
 	at := resetsAt.Round(time.Minute).Local().Format("Mon 02 Jan 15:04")
+	var base string
 	switch {
 	case resetsAt.IsZero():
-		return fmt.Sprintf("%s: %.0f%% used", name, percent)
+		base = fmt.Sprintf("%s: %.0f%% used", name, percent)
 	case now.After(resetsAt):
 		return fmt.Sprintf("%s: 0%% used, reset %s", name, at)
+	default:
+		base = fmt.Sprintf("%s: %.0f%% used, resets %s", name, percent, at)
 	}
-	return fmt.Sprintf("%s: %.0f%% used, resets %s", name, percent, at)
+	if ratio, pl := paceStatus(percent, resetsAt, win); pl != "" {
+		base += fmt.Sprintf(", ▲ %.1f× pace", ratio)
+	}
+	return base
 }
 
 func codexReport(st *State) report {
@@ -240,15 +298,52 @@ func codexReport(st *State) report {
 		month += d.CodexCost
 	}
 	r.Rows = append(r.Rows, []string{"month", usd(month)})
-	// The bar shows the weekly limit, or the monthly credits once it is used up.
-	// The weekly limit comes from the session logs, so only the credits go stale.
+	// The bar shows the 5h session limit (promoting weekly when critical >= 85%),
+	// or the monthly credits once a limit is used up. Rate limits come from the
+	// session logs, so only the credits go stale.
+	var blockedUntil time.Time
 	if x := st.Codex; !x.SeenAt.IsZero() {
-		resetsAt := time.Unix(x.ResetsAt, 0)
-		r.Quotas = []quota{{Percent: current(x.UsedPercent, resetsAt), ResetsAt: resetsAt}}
-		r.Notes = append(r.Notes, limitNote(window(x.WindowMinutes), x.UsedPercent, resetsAt))
+		wins := []CodexWindow{{UsedPercent: x.UsedPercent, WindowMinutes: x.WindowMinutes, ResetsAt: x.ResetsAt}}
+		if x.Secondary != nil {
+			wins = append(wins, *x.Secondary)
+		}
+		if len(wins) == 2 && wins[0].WindowMinutes > wins[1].WindowMinutes {
+			wins[0], wins[1] = wins[1], wins[0]
+		}
+		var (
+			hasSession bool
+			sessQ      quota
+			hasWeekly  bool
+			weekQ      quota
+		)
+		for _, w := range wins {
+			resetsAt := time.Unix(w.ResetsAt, 0)
+			winDur := time.Duration(w.WindowMinutes) * time.Minute
+			p := current(w.UsedPercent, resetsAt)
+			r.Notes = append(r.Notes, limitNote(window(w.WindowMinutes), w.UsedPercent, resetsAt, winDur))
+			if p >= 100 && resetsAt.After(blockedUntil) {
+				blockedUntil = resetsAt
+			}
+			q := quota{Percent: p, ResetsAt: resetsAt, Window: winDur}
+			if w.WindowMinutes > 24*60 {
+				if !hasWeekly || p > weekQ.Percent {
+					hasWeekly, weekQ = true, q
+				}
+			} else if !hasSession || p > sessQ.Percent {
+				hasSession, sessQ = true, q
+			}
+		}
+		switch {
+		case !blockedUntil.IsZero():
+			r.Quotas = []quota{{Percent: 100, ResetsAt: blockedUntil}}
+		case hasWeekly && (!hasSession || (weekQ.Percent >= 85 && weekQ.Percent > sessQ.Percent)):
+			r.Quotas = []quota{weekQ}
+		case hasSession:
+			r.Quotas = []quota{sessQ}
+		}
 	}
 	if s := st.Spend; s.Limit > 0 {
-		if len(r.Quotas) == 0 || r.Quotas[0].Percent >= 100 {
+		if len(r.Quotas) == 0 || !blockedUntil.IsZero() {
 			r.Quotas = []quota{{Percent: s.Percent, ResetsAt: time.Unix(s.ResetsAt, 0), Stale: time.Since(s.FetchedAt) > apiStale}}
 		}
 		line := creditsNote + fmt.Sprintf("%.0f / %.0f used", s.Used, s.Limit)
@@ -285,12 +380,21 @@ func (r report) level() string {
 	return level
 }
 
+func (q quota) pace() (float64, string) {
+	if q.Stale {
+		return 0, ""
+	}
+	return paceStatus(q.Percent, q.ResetsAt, q.Window)
+}
+
 // text is "78% 4d": the percent and the time to its reset, or "W 78% 4d"
-// with several accounts.
+// with several accounts. A fast burn pace appends "▲" right after "%".
 func (q quota) text() string {
 	s := fmt.Sprintf("%.0f%%", q.Percent)
 	if q.Stale {
 		s += "?"
+	} else if _, pl := q.pace(); pl != "" {
+		s += "▲"
 	}
 	if left := timeLeft(q.ResetsAt); left != "" {
 		s += " " + left
@@ -358,7 +462,21 @@ func (r report) pango() string {
 		sep = "  "
 	}
 	for _, q := range r.Quotas {
-		out += fmt.Sprintf(`%s<span foreground="%s">%s</span>`, sep, colors[q.level()], q.text())
+		color := colors[q.level()]
+		if _, pl := q.pace(); pl == "" {
+			out += fmt.Sprintf(`%s<span foreground="%s">%s</span>`, sep, color, q.text())
+		} else {
+			prefix := ""
+			if q.Tag != "" {
+				prefix = q.Tag + " "
+			}
+			tail := ""
+			if left := timeLeft(q.ResetsAt); left != "" {
+				tail = fmt.Sprintf(`<span foreground="%s"> %s</span>`, color, left)
+			}
+			out += fmt.Sprintf(`%s<span foreground="%s">%s%.0f%%</span><span foreground="%s">▲</span>%s`,
+				sep, color, prefix, q.Percent, colors[pl], tail)
+		}
 		sep = "  "
 	}
 	return out
@@ -471,8 +589,25 @@ func styleNote(n string, labelWidth int, accent string) string {
 		pad := strings.Repeat(" ", max(0, labelWidth-len([]rune(label))))
 		pctText := fmt.Sprintf(`<span foreground="%s">%3.0f%%</span>`, color, p)
 		out := fmt.Sprintf(`<span font_family="monospace">%s%s  %s  %s</span>`, pangoEscape(label), pad, quotaBar(p, color), pctText)
+		paceText := ""
+		if before, after, hasPace := strings.Cut(tail, ", ▲ "); hasPace {
+			tail = before
+			paceText = "▲ " + after
+		} else if strings.HasPrefix(tail, "▲ ") {
+			paceText = tail
+			tail = ""
+		}
 		if tail != "" {
 			out += fmt.Sprintf(`  <span size="small" foreground="%s">%s</span>`, fgDim, pangoEscape(tail))
+		}
+		if paceText != "" {
+			paceColor := fgWarn
+			if numStr, _, ok := strings.Cut(strings.TrimPrefix(paceText, "▲ "), "×"); ok {
+				if v, err := strconv.ParseFloat(numStr, 64); err == nil && v >= 2.0 {
+					paceColor = fgBad
+				}
+			}
+			out += fmt.Sprintf(`  <span size="small" foreground="%s">%s</span>`, paceColor, pangoEscape(paceText))
 		}
 		return out
 	}

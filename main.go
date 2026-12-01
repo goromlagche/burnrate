@@ -73,11 +73,18 @@ type PlanLimit struct {
 	ResetsAt time.Time `json:"resets_at"`
 }
 
+type CodexWindow struct {
+	UsedPercent   float64 `json:"used_percent"`
+	WindowMinutes int64   `json:"window_minutes"`
+	ResetsAt      int64   `json:"resets_at"`
+}
+
 type CodexQuota struct {
-	UsedPercent   float64   `json:"used_percent"`
-	WindowMinutes int64     `json:"window_minutes"`
-	ResetsAt      int64     `json:"resets_at"`
-	SeenAt        time.Time `json:"seen_at"`
+	UsedPercent   float64      `json:"used_percent"`
+	WindowMinutes int64        `json:"window_minutes"`
+	ResetsAt      int64        `json:"resets_at"`
+	Secondary     *CodexWindow `json:"secondary,omitempty"`
+	SeenAt        time.Time    `json:"seen_at"`
 }
 
 // CodexSpend is the workspace's monthly spend control, in credits.
@@ -91,7 +98,7 @@ type CodexSpend struct {
 }
 
 // Bump to force a full rescan when the parsed fields change.
-const stateVersion = 8
+const stateVersion = 9
 
 type State struct {
 	Version int                  `json:"version"`
@@ -571,11 +578,8 @@ type codexLine struct {
 			Last  codexUsage      `json:"last_token_usage"`
 		} `json:"info"`
 		RateLimits *struct {
-			Primary *struct {
-				UsedPercent   float64 `json:"used_percent"`
-				WindowMinutes int64   `json:"window_minutes"`
-				ResetsAt      int64   `json:"resets_at"`
-			} `json:"primary"`
+			Primary   *CodexWindow `json:"primary"`
+			Secondary *CodexWindow `json:"secondary"`
 		} `json:"rate_limits"`
 	} `json:"payload"`
 }
@@ -609,6 +613,7 @@ func scanCodex(st *State, monthStart time.Time) {
 						UsedPercent:   rl.Primary.UsedPercent,
 						WindowMinutes: rl.Primary.WindowMinutes,
 						ResetsAt:      rl.Primary.ResetsAt,
+						Secondary:     rl.Secondary,
 						SeenAt:        l.Timestamp,
 					}
 				}

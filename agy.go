@@ -127,14 +127,14 @@ func agyReport(st *State) report {
 	stale := time.Since(q.FetchedAt) > apiStale
 	for _, g := range q.Groups {
 		p := current(g.Percent, g.ResetsAt)
-		r.Notes = append(r.Notes, limitNote(g.Name, p, g.ResetsAt))
+		r.Notes = append(r.Notes, limitNote(g.Name, p, g.ResetsAt, sessionWindow))
 		if p > 0 {
-			r.Quotas = append(r.Quotas, quota{Tag: g.Name[:1], Percent: p, ResetsAt: g.ResetsAt, Stale: stale})
+			r.Quotas = append(r.Quotas, quota{Tag: g.Name[:1], Percent: p, ResetsAt: g.ResetsAt, Window: sessionWindow, Stale: stale})
 		}
 	}
 	if len(r.Quotas) == 0 {
 		g := q.Groups[0] // Gemini, sorted first
-		r.Quotas = []quota{{Percent: 0, ResetsAt: g.ResetsAt, Stale: stale}}
+		r.Quotas = []quota{{Percent: 0, ResetsAt: g.ResetsAt, Window: sessionWindow, Stale: stale}}
 	}
 	if len(r.Quotas) == 1 && r.Quotas[0].Tag == "G" {
 		r.Quotas[0].Tag = ""
