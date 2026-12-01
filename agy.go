@@ -65,7 +65,13 @@ func fetchAgyQuota(q *agyQuota) error {
 	if err != nil {
 		return err
 	}
-	*q = agyQuota{Groups: body.groups(), FetchedAt: now}
+	// No model quotas means the response changed shape. Keep the old numbers,
+	// so the module goes grey instead of showing a fresh 0%.
+	groups := body.groups()
+	if len(groups) == 0 {
+		return fmt.Errorf("no model quotas in response")
+	}
+	*q = agyQuota{Groups: groups, FetchedAt: now}
 	return nil
 }
 

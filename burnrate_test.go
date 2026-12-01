@@ -261,11 +261,35 @@ func TestCreditsOff(t *testing.T) {
 }
 
 func TestFailedFetchWaits(t *testing.T) {
-	home = t.TempDir() // no credentials: both fetches fail before any request
+	home = t.TempDir() // installed, no credentials: both fetches fail before any request
+	for _, d := range []string{".claude", ".codex"} {
+		if err := os.Mkdir(filepath.Join(home, d), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
 	st := &State{Claude: map[string]ClaudeQuota{}}
 	fetchQuotas(st)
 	if c := st.Claude["claude"]; !c.TriedAt.Equal(now) || !c.FetchedAt.IsZero() || !st.Spend.TriedAt.Equal(now) {
 		t.Fatalf("after a failed fetch: claude = %+v, codex = %+v", c, st.Spend)
+	}
+}
+
+// TestNotInstalled: a tool without its config dir is not fetched and has no module.
+func TestNotInstalled(t *testing.T) {
+	home = t.TempDir()
+	if claudeInstalled() || codexInstalled() {
+		t.Fatal("empty home: want neither installed")
+	}
+	st := &State{Claude: map[string]ClaudeQuota{}}
+	fetchQuotas(st)
+	if len(st.Claude) != 0 || !st.Spend.TriedAt.IsZero() {
+		t.Fatalf("fetched a tool that is not installed: claude = %+v, codex = %+v", st.Claude, st.Spend)
+	}
+	if err := os.Mkdir(filepath.Join(home, ".codex"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if claudeInstalled() || !codexInstalled() {
+		t.Fatal("codex only: want codex alone")
 	}
 }
 
@@ -579,5 +603,84 @@ func TestMenubarNoCost(t *testing.T) {
 	r := report{Name: "agy", NoCost: true, Quotas: []quota{{Percent: 22}}}
 	if got := r.menubar().Title; got != "22%" {
 		t.Fatalf("title = %q", got)
+	}
+}
+
+// TestAPIChanged feeds each usage endpoint the answers it could give after an
+// undocumented change. No fetch may panic or record a fresh quota from them:
+// the old numbers stay, and the module goes grey with "?" once they are old.
+func TestAPIChanged(t *testing.T) {
+	home = t.TempDir()
+	write := func(path, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	claudeDir := filepath.Join(home, ".claude-test") // not the default dir, so macOS reads the file too
+	write(filepath.Join(claudeDir, ".credentials.json"), `{"claudeAiOauth":{"accessToken":"tok","expiresAt":4102444800000}}`)
+	write(filepath.Join(home, ".codex", "auth.json"), `{"tokens":{"access_token":"tok","account_id":"acc"}}`)
+	write(filepath.Join(agyDir(), "antigravity-oauth-token"), `{"token":{"access_token":"tok","expiry":"2099-01-01T00:00:00Z"}}`)
+
+	var status int
+	var body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(status)
+		w.Write([]byte(body))
+	}))
+	defer srv.Close()
+	savedClaude, savedCodex, savedAgy := claudeUsageURL, codexUsageURL, agyQuotaURL
+	defer func() { claudeUsageURL, codexUsageURL, agyQuotaURL = savedClaude, savedCodex, savedAgy }()
+	claudeUsageURL, codexUsageURL, agyQuotaURL = srv.URL, srv.URL, srv.URL
+
+	old := now.Add(-time.Hour)
+	reset := now.Add(48 * time.Hour)
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+		codex  bool // the Codex answer is valid JSON with no spend limit, which a plan without credits also gives
+	}{
+		{"server error", 500, `{"error":"boom"}`, false},
+		{"not found", 404, ``, false},
+		{"html page", 200, `<html>login</html>`, false},
+		{"empty object", 200, `{}`, true},
+		{"null", 200, `null`, true},
+		{"array", 200, `[]`, false},
+		{"renamed fields", 200, `{"usage":[{"kind":"session","pct":5}],"quota":{"buckets":[]}}`, true},
+		{"wrong types", 200, `{"limits":"none","buckets":{"a":1},"spend_control":[]}`, false},
+	} {
+		status, body = tc.status, tc.body
+
+		c := ClaudeQuota{FetchedAt: old, Limits: []PlanLimit{{Kind: "weekly_all", Name: "Weekly", Percent: 40, ResetsAt: reset}}}
+		if err := fetchClaudeAPI(claudeDir, &c); err == nil {
+			t.Errorf("%s: claude accepted the answer", tc.name)
+		}
+		if !c.FetchedAt.Equal(old) || c.Limits[0].Percent != 40 {
+			t.Errorf("%s: claude lost the old quota: %+v", tc.name, c)
+		}
+		accounts := []claudeAccount{{Name: "claude", Dir: claudeDir}}
+		cfg.ClaudeAccounts = accounts
+		r := claudeReport(&State{Days: map[string]*Day{}, Claude: map[string]ClaudeQuota{"claude": c}})
+		cfg.ClaudeAccounts = nil
+		if got := r.percentText(); !strings.Contains(got, "40%?") || r.level() != "stale" {
+			t.Errorf("%s: claude bar = %q (%s), want 40%%? and grey", tc.name, got, r.level())
+		}
+
+		a := agyQuota{FetchedAt: old, Groups: []agyGroup{{Name: "Gemini", Percent: 30, ResetsAt: reset}}}
+		if err := fetchAgyQuota(&a); err == nil {
+			t.Errorf("%s: agy accepted the answer", tc.name)
+		}
+		if got := agyReport(&State{Agy: a}).text(); !strings.Contains(got, "30%?") {
+			t.Errorf("%s: agy bar = %q, want 30%%?", tc.name, got)
+		}
+
+		var s CodexSpend
+		if err := fetchCodexAPI(&s); (err == nil) != tc.codex {
+			t.Errorf("%s: codex error = %v", tc.name, err)
+		}
 	}
 }

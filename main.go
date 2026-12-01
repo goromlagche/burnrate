@@ -25,10 +25,14 @@ import (
 )
 
 const (
+	apiInterval = 5 * time.Minute
+	apiStale    = 30 * time.Minute
+)
+
+// The usage endpoints are undocumented. They are vars so tests can point them at a fake server.
+var (
 	claudeUsageURL = "https://api.anthropic.com/api/oauth/usage"
 	codexUsageURL  = "https://chatgpt.com/backend-api/wham/usage"
-	apiInterval    = 5 * time.Minute
-	apiStale       = 30 * time.Minute
 )
 
 type Day struct {
@@ -143,10 +147,11 @@ func main() {
 	st := loadState()
 	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.Local)
 
-	if enabled("claude") {
+	hasClaude, hasCodex := enabled("claude") && claudeInstalled(), enabled("codex") && codexInstalled()
+	if hasClaude {
 		scanClaude(st, monthStart)
 	}
-	if enabled("codex") {
+	if hasCodex {
 		scanCodex(st, monthStart)
 	}
 	if enabled("opencode") {
@@ -158,10 +163,10 @@ func main() {
 		fmt.Fprintln(os.Stderr, "save state:", err)
 	}
 	reports := map[string]report{}
-	if enabled("claude") && active(st, "claude") {
+	if hasClaude && active(st, "claude") {
 		reports["claude"] = claudeReport(st)
 	}
-	if enabled("codex") && active(st, "codex") {
+	if hasCodex && active(st, "codex") {
 		reports["codex"] = codexReport(st)
 	}
 	if st.OpenCode && active(st, "opencode") {
@@ -280,6 +285,21 @@ func claudeAccounts() []claudeAccount {
 	}
 	return accounts
 }
+
+// exists reports whether path exists.
+func exists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+// claudeInstalled reports whether any Claude account's config dir exists.
+// Without one, the module stays hidden.
+func claudeInstalled() bool {
+	return slices.ContainsFunc(claudeAccounts(), func(a claudeAccount) bool { return exists(a.Dir) })
+}
+
+// codexInstalled reports whether Codex has its config dir. Without it, the module stays hidden.
+func codexInstalled() bool { return exists(filepath.Join(home, ".codex")) }
 
 // accountName names an account after its dir: ~/.claude-work is "claude-work".
 func accountName(dir string) string {
@@ -602,7 +622,7 @@ func scanCodex(st *State, monthStart time.Time) {
 func fetchQuotas(st *State) {
 	for _, a := range claudeAccounts() {
 		q := st.Claude[a.Name]
-		if !enabled("claude") || time.Since(q.TriedAt) < apiInterval {
+		if !enabled("claude") || !exists(a.Dir) || time.Since(q.TriedAt) < apiInterval {
 			continue
 		}
 		if err := fetchClaudeAPI(a.Dir, &q); err != nil {
@@ -611,7 +631,7 @@ func fetchQuotas(st *State) {
 		q.TriedAt = now
 		st.Claude[a.Name] = q
 	}
-	if enabled("codex") && time.Since(st.Spend.TriedAt) >= apiInterval {
+	if enabled("codex") && codexInstalled() && time.Since(st.Spend.TriedAt) >= apiInterval {
 		if err := fetchCodexAPI(&st.Spend); err != nil {
 			fmt.Fprintln(os.Stderr, "codex usage api:", err)
 		}
