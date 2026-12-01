@@ -15,8 +15,8 @@ optdepends=('waybar: show the modules'
 install=burnrate-bin.install
 source_x86_64=("$url/releases/download/v$pkgver/burnrate_${pkgver}_linux_amd64.tar.gz")
 source_aarch64=("$url/releases/download/v$pkgver/burnrate_${pkgver}_linux_arm64.tar.gz")
-sha256sums_x86_64=('aa25b6ccd1eb1e56bf12aeb0e28f929f1e0fb62a688169149ce1e5448973d02d')
-sha256sums_aarch64=('791800b4697b39d7dfaca2c46c51093260bb7622879f829782c4d512c201afcc')
+sha256sums_x86_64=('505f04b35d02b2e2e043712545f9f379e68e23cc11446b46d7a76d27475cc502')
+sha256sums_aarch64=('999a3ad801b2b88234a3043f34d14abece10178dbbcd9756020332a9c5e97704')
 
 package() {
   install -Dm755 burnrate "$pkgdir/usr/bin/burnrate"
