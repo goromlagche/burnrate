@@ -743,3 +743,51 @@ func TestI3Text(t *testing.T) {
 		t.Fatalf("i3text = %q", got)
 	}
 }
+
+func TestWaybarTooltipMarkup(t *testing.T) {
+	r := report{
+		Name:    "Claude",
+		Glyph:   "✳",
+		GlyphFG: fgClaude,
+		Rows: [][]string{
+			{"", "work & co", "personal", "total"},
+			{"12-16", "$2.10", "$9.92", "$12.02"},
+			{today[5:], "$4.20", "$19.85", "$24.05"},
+			{"month", "$65.46", "$121.95", "$187.41"},
+		},
+		Notes: []string{
+			"○ work & co (Team)",
+			"Weekly: 12% used, resets Tue 22 Dec 14:30",
+			"Updated 14:30",
+			"",
+			"● personal (Max)",
+			"Session: 62% used, resets Thu 17 Dec 16:30",
+			"Weekly: 89% used, resets Sun 20 Dec 16:30",
+		},
+	}
+	tip := r.waybar().Tooltip
+	for _, want := range []string{
+		`<span foreground="` + fgClaude + `" size="large" font_family="Symbols Nerd Font Mono">✳</span> <span size="large"><b>Claude</b></span>  <span size="small" foreground="` + fgDim + `">estimate at API prices</span>`,
+		`<span foreground="` + fgDim + `">       work &amp; co  personal    total</span>`,
+		`<span foreground="` + fgDim + `">12-16</span>      $2.10     $9.92   $12.02  <span foreground="` + fgClaude + `">━━━</span>`,
+		`<b>` + today[5:] + `      $4.20    $19.85   $24.05</b>  <span foreground="` + fgClaude + `">━━━━━━</span>`,
+		`<span foreground="` + fgTrack + `">` + strings.Repeat("─", 43) + `</span>`,
+		`<b>month     $65.46   $121.95  $187.41</b>`,
+		`<span foreground="` + fgDim + `">○ work &amp; co</span>  <span size="small" foreground="` + fgDim + `">Team</span>`,
+		`<span foreground="` + fgClaude + `">●</span> <b>personal</b>  <span size="small" foreground="` + fgDim + `">Max</span>`,
+		`<span font_family="monospace">Weekly   <span foreground="` + fgGood + `">━</span><span foreground="` + fgTrack + `">─────────</span>  <span foreground="` + fgGood + `"> 12%</span></span>  <span size="small" foreground="` + fgDim + `">resets Tue 22 Dec 14:30</span>`,
+		`<span font_family="monospace">Session  <span foreground="` + fgWarn + `">━━━━━━</span><span foreground="` + fgTrack + `">────</span>  <span foreground="` + fgWarn + `"> 62%</span></span>  <span size="small" foreground="` + fgDim + `">resets Thu 17 Dec 16:30</span>`,
+		`<span font_family="monospace">Weekly   <span foreground="` + fgBad + `">━━━━━━━━━</span><span foreground="` + fgTrack + `">─</span>  <span foreground="` + fgBad + `"> 89%</span></span>  <span size="small" foreground="` + fgDim + `">resets Sun 20 Dec 16:30</span>`,
+		`<span size="small" foreground="` + fgDim + `">Updated 14:30</span>`,
+	} {
+		if !strings.Contains(tip, want) {
+			t.Fatalf("tooltip missing %q\ngot:\n%s", want, tip)
+		}
+	}
+	// macOS menu bar stays plain text (no Pango tags).
+	for _, line := range r.menubar().Lines {
+		if strings.Contains(line, "<span") || strings.Contains(line, "<b>") {
+			t.Fatalf("menubar line has Pango markup: %q", line)
+		}
+	}
+}

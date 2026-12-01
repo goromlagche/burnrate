@@ -1,4 +1,5 @@
 // Add to your Waybar config, then put "custom/claude", "custom/codex", "custom/opencode" and "custom/agy" in a modules list.
+// Optional pill and tooltip styling: contrib/waybar/style.css.
 {
   "custom/claude": {
     "exec": "cat ~/.cache/burnrate/claude.json",

@@ -3,6 +3,7 @@ package main
 import (
 	_ "embed"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -11,11 +12,13 @@ import (
 // the Codex and OpenCode icons, takes the bar's own CSS color.
 const (
 	fgDim    = "#928374"
+	fgTrack  = "#504945"
 	fgGood   = "#36E592"
 	fgWarn   = "#CE9726"
 	fgBad    = "#CE4B4F"
 	fgClaude = "#D97757"
 	fgGemini = "#4796E3"
+	fgAccent = "#83a598"
 )
 
 // Template images for the macOS menu bar, rendered from the Nerd Font glyphs.
@@ -375,13 +378,194 @@ type waybarBlock struct {
 	Class   string `json:"class"`
 }
 
+var pangoEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
+
+func pangoEscape(s string) string { return pangoEscaper.Replace(s) }
+
+func dim(s string) string {
+	return fmt.Sprintf(`<span foreground="%s">%s</span>`, fgDim, s)
+}
+
+// quotaBar renders a 10-cell horizontal bar: filled "━" in color, empty "─" in fgTrack.
+func quotaBar(percent float64, color string) string {
+	const width = 10
+	filled := int(percent/10 + 0.5)
+	if percent > 0 && filled == 0 {
+		filled = 1
+	}
+	filled = max(0, min(width, filled))
+	var out string
+	if filled > 0 {
+		out += fmt.Sprintf(`<span foreground="%s">%s</span>`, color, strings.Repeat("━", filled))
+	}
+	if empty := width - filled; empty > 0 {
+		out += fmt.Sprintf(`<span foreground="%s">%s</span>`, fgTrack, strings.Repeat("─", empty))
+	}
+	return out
+}
+
+// parseLimitNote splits "Weekly: 89% used, resets Sun 20 Dec 16:30" into its parts.
+func parseLimitNote(n string) (label string, pct float64, tail string, ok bool) {
+	head, rest, ok := strings.Cut(n, ": ")
+	if !ok {
+		return "", 0, "", false
+	}
+	pctStr, after, ok := strings.Cut(rest, "% used")
+	if !ok {
+		return "", 0, "", false
+	}
+	p, err := strconv.ParseFloat(pctStr, 64)
+	if err != nil {
+		return "", 0, "", false
+	}
+	return head, p, strings.TrimPrefix(after, ", "), true
+}
+
+// rowCost returns the last "$..." cell in a table row (the day's total cost).
+func rowCost(row []string) float64 {
+	for i := len(row) - 1; i >= 1; i-- {
+		if s, ok := strings.CutPrefix(row[i], "$"); ok {
+			if v, err := strconv.ParseFloat(s, 64); err == nil {
+				return v
+			}
+		}
+	}
+	return 0
+}
+
+// styleAccount formats "● personal (Max)" with an accent dot and quiet plan tag.
+func styleAccount(n, accent string) string {
+	active := strings.HasPrefix(n, "● ")
+	rest := strings.TrimPrefix(strings.TrimPrefix(n, "● "), "○ ")
+	name, plan := rest, ""
+	if before, after, ok := strings.Cut(rest, " ("); ok && strings.HasSuffix(after, ")") {
+		name, plan = before, strings.TrimSuffix(after, ")")
+	}
+	var out string
+	if active {
+		out = fmt.Sprintf(`<span foreground="%s">●</span> <b>%s</b>`, accent, pangoEscape(name))
+	} else {
+		out = dim("○ " + pangoEscape(name))
+	}
+	if plan != "" {
+		out += fmt.Sprintf(`  <span size="small" foreground="%s">%s</span>`, fgDim, pangoEscape(plan))
+	}
+	return out
+}
+
+// styleNote adds subtle Pango hierarchy, typographic scale and progress bars to
+// a Waybar tooltip note line while keeping report.Notes plain text for macOS.
+func styleNote(n string, labelWidth int, accent string) string {
+	if n == "" {
+		return ""
+	}
+	if label, p, tail, ok := parseLimitNote(n); ok {
+		color := fgGood
+		switch {
+		case p >= 85:
+			color = fgBad
+		case p >= 60:
+			color = fgWarn
+		}
+		pad := strings.Repeat(" ", max(0, labelWidth-len([]rune(label))))
+		pctText := fmt.Sprintf(`<span foreground="%s">%3.0f%%</span>`, color, p)
+		out := fmt.Sprintf(`<span font_family="monospace">%s%s  %s  %s</span>`, pangoEscape(label), pad, quotaBar(p, color), pctText)
+		if tail != "" {
+			out += fmt.Sprintf(`  <span size="small" foreground="%s">%s</span>`, fgDim, pangoEscape(tail))
+		}
+		return out
+	}
+	switch {
+	case strings.HasPrefix(n, "● "), strings.HasPrefix(n, "○ "):
+		return styleAccount(n, accent)
+	case strings.HasPrefix(n, "Updated "):
+		return fmt.Sprintf(`<span size="small" foreground="%s">%s</span>`, fgDim, pangoEscape(n))
+	case n == "Month by provider:":
+		return fmt.Sprintf(`<span size="small" foreground="%s">%s</span>`, fgDim, pangoEscape(n))
+	}
+	return pangoEscape(n)
+}
+
 func (r report) waybar() waybarBlock {
-	tip := fmt.Sprintf("<b>%s</b>  (%s)", r.Name, r.basis())
+	accent := r.GlyphFG
+	if accent == "" {
+		accent = fgAccent
+	}
+	var head string
+	if r.Glyph != "" {
+		fg := ""
+		if r.GlyphFG != "" {
+			fg = fmt.Sprintf(` foreground="%s"`, r.GlyphFG)
+		}
+		head = fmt.Sprintf(`<span%s size="large" font_family="Symbols Nerd Font Mono">%s</span> `, fg, r.Glyph)
+	}
+	tip := fmt.Sprintf(`%s<span size="large"><b>%s</b></span>  <span size="small" foreground="%s">%s</span>`,
+		head, pangoEscape(r.Name), fgDim, pangoEscape(r.basis()))
 	if len(r.Rows) > 0 {
-		tip += "\n<tt>" + strings.Join(r.table(), "\n") + "</tt>"
+		raw := r.table()
+		maxDay := 0.0
+		for i, row := range r.Rows {
+			if len(row) > 0 && row[0] != "" && row[0] != "month" {
+				maxDay = max(maxDay, rowCost(row))
+			}
+			_ = i
+		}
+		const sparkWidth = 6
+		barWidth := 0
+		for _, line := range raw {
+			barWidth = max(barWidth, len([]rune(line)))
+		}
+		if maxDay > 0 {
+			barWidth += 2 + sparkWidth
+		}
+		todayKey := today[5:]
+		var lines []string
+		for i, line := range raw {
+			row := r.Rows[i]
+			esc := pangoEscape(line)
+			switch {
+			case i == 0 && len(row) > 0 && row[0] == "":
+				lines = append(lines, dim(esc))
+			case i == len(raw)-1 && len(row) > 0 && row[0] == "month":
+				if i > 0 {
+					lines = append(lines, fmt.Sprintf(`<span foreground="%s">%s</span>`, fgTrack, strings.Repeat("─", barWidth)))
+				}
+				lines = append(lines, "<b>"+esc+"</b>")
+			default:
+				isToday := len(row) > 0 && row[0] == todayKey
+				if isToday {
+					esc = "<b>" + esc + "</b>"
+				} else if len(row) > 0 && strings.HasPrefix(esc, pangoEscape(row[0])) {
+					d := pangoEscape(row[0])
+					esc = dim(d) + esc[len(d):]
+				}
+				if maxDay > 0 {
+					c := rowCost(row)
+					n := 0
+					if c > 0 {
+						n = max(1, min(sparkWidth, int(c/maxDay*sparkWidth+0.5)))
+					}
+					if n > 0 {
+						esc += fmt.Sprintf(`  <span foreground="%s">%s</span>`, accent, strings.Repeat("━", n))
+					}
+				}
+				lines = append(lines, esc)
+			}
+		}
+		tip += "\n\n<tt>" + strings.Join(lines, "\n") + "</tt>"
 	}
 	if len(r.Notes) > 0 {
-		tip += "\n\n" + strings.Join(r.Notes, "\n")
+		labelWidth := 0
+		for _, n := range r.Notes {
+			if label, _, _, ok := parseLimitNote(n); ok {
+				labelWidth = max(labelWidth, len([]rune(label)))
+			}
+		}
+		styled := make([]string, len(r.Notes))
+		for i, n := range r.Notes {
+			styled[i] = styleNote(n, labelWidth, accent)
+		}
+		tip += "\n\n" + strings.Join(styled, "\n")
 	}
 	return waybarBlock{Text: r.pango(), Tooltip: tip, Class: r.level()}
 }

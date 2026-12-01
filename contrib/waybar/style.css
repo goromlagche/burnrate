@@ -1,0 +1,56 @@
+/* Optional Waybar styling for burnrate modules.
+ * Drop into ~/.config/waybar/style.css and tweak colors to match your bar. */
+
+#custom-claude,
+#custom-codex,
+#custom-opencode,
+#custom-agy {
+  padding: 0 12px;
+  margin: 4px 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+#custom-claude:hover,
+#custom-codex:hover,
+#custom-opencode:hover,
+#custom-agy:hover {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+#custom-claude.warn,
+#custom-codex.warn,
+#custom-opencode.warn,
+#custom-agy.warn {
+  background: rgba(206, 151, 38, 0.14);
+  border-color: rgba(206, 151, 38, 0.45);
+}
+
+#custom-claude.crit,
+#custom-codex.crit,
+#custom-opencode.crit,
+#custom-agy.crit {
+  background: rgba(206, 75, 79, 0.18);
+  border-color: rgba(206, 75, 79, 0.55);
+}
+
+#custom-claude.stale,
+#custom-codex.stale,
+#custom-opencode.stale,
+#custom-agy.stale {
+  opacity: 0.7;
+}
+
+tooltip {
+  background: rgba(24, 22, 21, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 14px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+}
+
+tooltip label {
+  padding: 14px 18px;
+}
