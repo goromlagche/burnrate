@@ -99,9 +99,11 @@ type State struct {
 	Claude   map[string]ClaudeQuota `json:"claude_quotas"`
 	Prompted map[string]time.Time   `json:"claude_prompted"`
 	OpenCode bool                   `json:"-"` // the OpenCode database was read this run
+	LastUsed map[string]time.Time   `json:"-"` // newest log write per module, this run
 	Codex    CodexQuota             `json:"codex"`
 	Spend    CodexSpend             `json:"codex_spend"`
 	Budget   OpenCodeBudget         `json:"opencode_budget"`
+	Agy      agyQuota               `json:"agy"`
 }
 
 var (
@@ -141,17 +143,43 @@ func main() {
 	st := loadState()
 	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.Local)
 
-	scanClaude(st, monthStart)
-	scanCodex(st, monthStart)
-	scanOpenCode(st, monthStart)
+	if enabled("claude") {
+		scanClaude(st, monthStart)
+	}
+	if enabled("codex") {
+		scanCodex(st, monthStart)
+	}
+	if enabled("opencode") {
+		scanOpenCode(st, monthStart)
+	}
 	fetchQuotas(st)
 
 	if err := saveState(st); err != nil {
 		fmt.Fprintln(os.Stderr, "save state:", err)
 	}
-	reports := map[string]report{"claude": claudeReport(st), "codex": codexReport(st)}
-	if st.OpenCode {
+	reports := map[string]report{}
+	if enabled("claude") && active(st, "claude") {
+		reports["claude"] = claudeReport(st)
+	}
+	if enabled("codex") && active(st, "codex") {
+		reports["codex"] = codexReport(st)
+	}
+	if st.OpenCode && active(st, "opencode") {
 		reports["opencode"] = openCodeReport(st)
+	}
+	if enabled("agy") && agyInstalled() {
+		st.used("agy", agyLastUsed())
+		if active(st, "agy") {
+			reports["agy"] = agyReport(st)
+		}
+	}
+	// A module left out removes its files, so Waybar hides it.
+	for _, name := range modules {
+		if _, ok := reports[name]; !ok {
+			for _, ext := range []string{".json", ".txt"} {
+				_ = os.Remove(filepath.Join(cacheDir, name+ext))
+			}
+		}
 	}
 	// <name>.json for Waybar, <name>.txt for i3status read_file.
 	for name, r := range reports {
@@ -167,21 +195,29 @@ func main() {
 	}
 
 	if *text {
-		line := reports["claude"].text() + " · " + reports["codex"].text()
-		if r, ok := reports["opencode"]; ok {
-			line += " · " + r.text()
+		var parts []string
+		for _, name := range modules {
+			if r, ok := reports[name]; ok {
+				parts = append(parts, r.text())
+			}
 		}
-		fmt.Println(line)
+		fmt.Println(strings.Join(parts, " · "))
 	}
 
 	if *menubar {
-		out, _ := json.Marshal([]menubarItem{reports["claude"].menubar(), reports["codex"].menubar()})
+		items := []menubarItem{}
+		for _, name := range []string{"claude", "codex"} {
+			if r, ok := reports[name]; ok {
+				items = append(items, r.menubar())
+			}
+		}
+		out, _ := json.Marshal(items)
 		fmt.Println(string(out))
 	}
 
 	if *jsonOut {
 		out, _ := json.MarshalIndent(map[string]any{
-			"days": st.Days, "claude": st.Claude, "claude_prompted": st.Prompted, "codex": st.Codex, "codex_spend": st.Spend,
+			"days": st.Days, "claude": st.Claude, "claude_prompted": st.Prompted, "codex": st.Codex, "codex_spend": st.Spend, "agy": st.Agy,
 		}, "", "  ")
 		fmt.Println(string(out))
 	}
@@ -191,6 +227,17 @@ func main() {
 type config struct {
 	CodexCreditUSD float64         `json:"codex_credit_usd"` // set by your OpenAI agreement
 	ClaudeAccounts []claudeAccount `json:"claude_accounts"`
+	Disabled       []string        `json:"disabled"` // modules to turn off, such as "codex"
+	// Hide a module whose logs have not changed for this many hours; 0 shows all.
+	HideIdleAfterHours float64 `json:"hide_idle_after_hours"`
+}
+
+// modules are the bar modules, in bar order.
+var modules = []string{"claude", "codex", "opencode", "agy"}
+
+// enabled reports whether the config leaves a module on.
+func enabled(name string) bool {
+	return !slices.Contains(cfg.Disabled, name)
 }
 
 // claudeAccount is one Claude Code config dir (CLAUDE_CONFIG_DIR), signed in to one account.
@@ -374,17 +421,42 @@ func readNew(st *State, path string, fn func(line []byte, fs *FileState)) {
 	st.Files[path] = fstate
 }
 
-// walkJSONL calls fn for each .jsonl file under root modified since `since`.
-func walkJSONL(root string, since time.Time, fn func(path string)) {
+// walkJSONL calls fn for each .jsonl file under root modified since `since`,
+// and returns the newest modification time.
+func walkJSONL(root string, since time.Time, fn func(path string)) (newest time.Time) {
 	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".jsonl") {
 			return nil
 		}
 		if info, err := d.Info(); err == nil && !info.ModTime().Before(since) {
+			newest = later(newest, info.ModTime())
 			fn(path)
 		}
 		return nil
 	})
+	return newest
+}
+
+func later(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
+}
+
+// used records that a module's logs were written at t.
+func (st *State) used(name string, t time.Time) {
+	if st.LastUsed == nil {
+		st.LastUsed = map[string]time.Time{}
+	}
+	st.LastUsed[name] = later(st.LastUsed[name], t)
+}
+
+// active reports whether a module was used recently enough to show. With
+// hide_idle_after_hours unset, every module shows.
+func active(st *State, name string) bool {
+	h := cfg.HideIdleAfterHours
+	return h <= 0 || now.Sub(st.LastUsed[name]) < time.Duration(h*float64(time.Hour))
 }
 
 type claudeLine struct {
@@ -410,7 +482,7 @@ func (l claudeLine) isPrompt() bool {
 func scanClaude(st *State, monthStart time.Time) {
 	reply, prompt := []byte(`"type":"assistant"`), []byte(`"type":"user"`)
 	for _, a := range claudeAccounts() {
-		walkJSONL(filepath.Join(a.Dir, "projects"), monthStart, func(path string) {
+		st.used("claude", walkJSONL(filepath.Join(a.Dir, "projects"), monthStart, func(path string) {
 			readNew(st, path, func(line []byte, _ *FileState) {
 				// Tool results are the bulk of user lines; skip them before decoding.
 				if !bytes.Contains(line, reply) && (!bytes.Contains(line, prompt) || bytes.Contains(line, []byte(`"toolUseResult"`))) {
@@ -443,7 +515,7 @@ func scanClaude(st *State, monthStart time.Time) {
 				}
 				d.ClaudeBy[a.Name] += cost
 			})
-		})
+		}))
 	}
 }
 
@@ -476,7 +548,7 @@ func scanCodex(st *State, monthStart time.Time) {
 	root := filepath.Join(home, ".codex", "sessions")
 	// Sessions live in YYYY/MM/DD. Only this and last month can hold new lines.
 	for _, m := range []time.Time{monthStart.AddDate(0, -1, 0), monthStart} {
-		walkJSONL(filepath.Join(root, m.Format("2006/01")), monthStart, func(path string) {
+		st.used("codex", walkJSONL(filepath.Join(root, m.Format("2006/01")), monthStart, func(path string) {
 			readNew(st, path, func(line []byte, fstate *FileState) {
 				if !slices.ContainsFunc(markers, func(m []byte) bool { return bytes.Contains(line, m) }) {
 					return
@@ -521,7 +593,7 @@ func scanCodex(st *State, monthStart time.Time) {
 				d.CodexTokens += info.Last.Input + info.Last.Output
 				d.CodexCost += info.Last.cost(fstate.Model, fstate.Priority)
 			})
-		})
+		}))
 	}
 }
 
@@ -530,7 +602,7 @@ func scanCodex(st *State, monthStart time.Time) {
 func fetchQuotas(st *State) {
 	for _, a := range claudeAccounts() {
 		q := st.Claude[a.Name]
-		if time.Since(q.TriedAt) < apiInterval {
+		if !enabled("claude") || time.Since(q.TriedAt) < apiInterval {
 			continue
 		}
 		if err := fetchClaudeAPI(a.Dir, &q); err != nil {
@@ -539,7 +611,7 @@ func fetchQuotas(st *State) {
 		q.TriedAt = now
 		st.Claude[a.Name] = q
 	}
-	if time.Since(st.Spend.TriedAt) >= apiInterval {
+	if enabled("codex") && time.Since(st.Spend.TriedAt) >= apiInterval {
 		if err := fetchCodexAPI(&st.Spend); err != nil {
 			fmt.Fprintln(os.Stderr, "codex usage api:", err)
 		}
@@ -551,15 +623,37 @@ func fetchQuotas(st *State) {
 		}
 		st.Budget.TriedAt = now
 	}
+	if enabled("agy") && agyInstalled() && time.Since(st.Agy.TriedAt) >= apiInterval {
+		if err := fetchAgyQuota(&st.Agy); err != nil {
+			fmt.Fprintln(os.Stderr, "agy usage api:", err)
+		}
+		st.Agy.TriedAt = now
+	}
 }
 
 // getJSON decodes a GET response. Tokens go only in headers and are never logged.
 func getJSON(url string, headers map[string]string, v any) error {
-	req, err := http.NewRequest("GET", url, nil)
+	return doJSON("GET", url, headers, v)
+}
+
+// postJSON sends an empty JSON object and decodes the response.
+func postJSON(url string, headers map[string]string, v any) error {
+	return doJSON("POST", url, headers, v)
+}
+
+func doJSON(method, url string, headers map[string]string, v any) error {
+	var body io.Reader
+	if method == "POST" {
+		body = strings.NewReader("{}")
+	}
+	req, err := http.NewRequest(method, url, body)
 	if err != nil {
 		return err
 	}
 	req.Header.Set("User-Agent", "burnrate")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	for k, val := range headers {
 		req.Header.Set(k, val)
 	}

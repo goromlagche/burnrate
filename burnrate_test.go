@@ -479,3 +479,98 @@ func TestTimeLeft(t *testing.T) {
 		t.Error("zero time should be unknown")
 	}
 }
+
+func TestAgyQuota(t *testing.T) {
+	home = t.TempDir()
+	dir := agyDir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	tok := `{"token":{"access_token":"tok","expiry":"2099-01-01T00:00:00Z"}}`
+	if err := os.WriteFile(filepath.Join(dir, "antigravity-oauth-token"), []byte(tok), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" || r.Header.Get("Authorization") != "Bearer tok" ||
+			!strings.Contains(r.Header.Get("User-Agent"), "antigravity") {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		w.Write([]byte(`{"buckets":[
+			{"modelId":"claude-opus-5-5-high","remainingFraction":1,"resetTime":"2099-01-02T00:00:00Z"},
+			{"modelId":"gemini-3-flash","remainingFraction":0.75,"resetTime":"2099-01-01T05:00:00Z"},
+			{"modelId":"gemini-3.1-flash-lite","remainingFraction":0.9,"resetTime":"2099-01-01T05:00:00Z"},
+			{"modelId":"tab_flash_lite_preview","remainingFraction":0}]}`))
+	}))
+	defer srv.Close()
+	saved := agyQuotaURL
+	defer func() { agyQuotaURL = saved }()
+	agyQuotaURL = srv.URL
+
+	var q agyQuota
+	if err := fetchAgyQuota(&q); err != nil {
+		t.Fatal(err)
+	}
+	if len(q.Groups) != 2 || q.Groups[0].Name != "Gemini" || !near(q.Groups[0].Percent, 25) || q.Groups[1].Percent != 0 {
+		t.Fatalf("groups = %+v", q.Groups)
+	}
+	r := agyReport(&State{Agy: q})
+	if got := r.text(); !strings.HasPrefix(got, "agy 25% ") {
+		t.Fatalf("text = %q", got)
+	}
+	if strings.Contains(r.pango(), "$") || strings.Contains(r.waybar().Tooltip, "<tt>") {
+		t.Fatalf("quota-only module shows a cost: %q", r.waybar())
+	}
+
+	// An expired token is never sent.
+	tok = `{"token":{"access_token":"tok","expiry":"2000-01-01T00:00:00Z"}}`
+	os.WriteFile(filepath.Join(dir, "antigravity-oauth-token"), []byte(tok), 0o600)
+	if err := fetchAgyQuota(&q); err == nil {
+		t.Fatal("expired token: want error")
+	}
+}
+
+func TestDisabled(t *testing.T) {
+	saved := cfg
+	defer func() { cfg = saved }()
+	if err := json.Unmarshal([]byte(`{"disabled":["codex"]}`), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if enabled("codex") || !enabled("claude") || !enabled("agy") {
+		t.Fatalf("disabled = %v", cfg.Disabled)
+	}
+}
+
+func TestHideIdle(t *testing.T) {
+	saved := cfg
+	defer func() { cfg = saved }()
+	st := &State{}
+	st.used("claude", now.Add(-time.Hour))
+	st.used("codex", now.Add(-7*time.Hour))
+	if !active(st, "codex") || !active(st, "opencode") {
+		t.Fatal("unset: every module shows")
+	}
+	cfg.HideIdleAfterHours = 6
+	if !active(st, "claude") || active(st, "codex") || active(st, "opencode") {
+		t.Fatalf("last used = %v", st.LastUsed)
+	}
+}
+
+func TestAgyUsedGroups(t *testing.T) {
+	reset := now.Add(3 * time.Hour)
+	q := agyQuota{FetchedAt: now, Groups: []agyGroup{
+		{Name: "Gemini", Percent: 21, ResetsAt: reset},
+		{Name: "Claude and GPT", Percent: 0, ResetsAt: reset},
+	}}
+	if got := agyReport(&State{Agy: q}).percentText(); got != "21% 3h" {
+		t.Fatalf("gemini only: %q", got)
+	}
+	q.Groups[1].Percent = 5
+	if got := agyReport(&State{Agy: q}).percentText(); got != "G 21% 3h  C 5% 3h" {
+		t.Fatalf("both: %q", got)
+	}
+	q.Groups[0].Percent, q.Groups[1].Percent = 0, 0
+	if got := agyReport(&State{Agy: q}).percentText(); got != "0% 3h" {
+		t.Fatalf("none: %q", got)
+	}
+}

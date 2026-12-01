@@ -4,7 +4,7 @@ Follow these steps when a user asks you to install burnrate. Ask before you edit
 
 ## Rules
 
-- Never print, copy or log `~/.claude/.credentials.json`, `~/.codex/auth.json` or the macOS Keychain item.
+- Never print, copy or log `~/.claude/.credentials.json`, `~/.codex/auth.json`, `~/.gemini/antigravity-cli/antigravity-oauth-token` or the macOS Keychain item.
 - Do not guess the Codex credit price. Ask the user.
 - Stop and report if a step fails. Do not work around it.
 

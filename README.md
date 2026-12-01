@@ -89,6 +89,14 @@ With [OpenCode](https://opencode.ai) V2 installed, burnrate adds a third module,
 - The tooltip lists the month's cost per provider.
 - It needs the `sqlite3` command. It is not in the macOS menu bar yet.
 
+### agy (Antigravity CLI)
+
+With agy signed in, burnrate adds a module, `agy`, on Linux bars. It shows quota only, for example `21% 4h`.
+
+- **Percent:** each model group you used in the last 5 hours, with the time to its reset: `21% 4h` for Gemini alone, or `G 21% 4h  C 5% 3h` with Claude and GPT too. The tooltip shows every group.
+- **No cost:** agy keeps token counts in an undocumented binary format, and Gemini models have no list price here.
+- It is not in the macOS menu bar yet.
+
 ## Privacy and how it works
 
 Reads local Claude Code and Codex logs incrementally, and the OpenCode database (`~/.local/share/opencode/opencode.db`) read-only. Deduplicates responses across resumed and forked sessions. Prices are in [`pricing.go`](pricing.go). Output stays in `~/.cache/burnrate/`, readable only by you.
@@ -103,6 +111,7 @@ Every 5 minutes, burnrate sends read-only requests with the logins you already h
 - `api.anthropic.com/api/oauth/usage`, the endpoint that Claude Code's `/usage` uses
 - `chatgpt.com/backend-api/wham/usage`, the endpoint that Codex's `/status` uses
 - `opencode.ai/console/api/policies/current-budgets`, the endpoint that OpenCode's sidebar uses. Only with OpenCode installed and signed in to OpenCode Console.
+- `daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota`, the endpoint that agy's quota display uses, with the token in `~/.gemini/antigravity-cli/antigravity-oauth-token`. Only with agy signed in.
 
 It never refreshes, stores or logs the tokens. These endpoints are undocumented and can change.
 
@@ -117,6 +126,22 @@ It never refreshes, stores or logs the tokens. These endpoints are undocumented 
 ```
 
 Codex reports credits, not dollars. Set the price of one credit to see the cap in dollars. `0.05` is an example; use your own price.
+
+### Turn a module off
+
+```json
+{ "disabled": ["codex"] }
+```
+
+Names: `claude`, `codex`, `opencode`, `agy`. A module that is off is not read or fetched, and its files in `~/.cache/burnrate/` are removed, so Waybar hides it.
+
+### Show only what you use now
+
+```json
+{ "hide_idle_after_hours": 6 }
+```
+
+A module shows only if you used the tool in the last 6 hours. Last use is the newest write to the tool's logs; for OpenCode, its newest reply, since OpenCode also writes when it imports other tools' sessions. A hidden module's files are removed, so Waybar hides it.
 
 ### Several Claude accounts
 

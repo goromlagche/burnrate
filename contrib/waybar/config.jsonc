@@ -1,4 +1,4 @@
-// Add to your Waybar config, then put "custom/claude", "custom/codex" and "custom/opencode" in a modules list.
+// Add to your Waybar config, then put "custom/claude", "custom/codex", "custom/opencode" and "custom/agy" in a modules list.
 {
   "custom/claude": {
     "exec": "cat ~/.cache/burnrate/claude.json",
@@ -15,6 +15,13 @@
   // Only with OpenCode V2 installed; burnrate skips it otherwise.
   "custom/opencode": {
     "exec": "cat ~/.cache/burnrate/opencode.json",
+    "return-type": "json",
+    "interval": 10,
+    "on-click": "systemctl --user start burnrate.service"
+  },
+  // Only with agy (Antigravity CLI) signed in; burnrate skips it otherwise.
+  "custom/agy": {
+    "exec": "cat ~/.cache/burnrate/agy.json",
     "return-type": "json",
     "interval": 10,
     "on-click": "systemctl --user start burnrate.service"

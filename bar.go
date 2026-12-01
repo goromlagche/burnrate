@@ -15,6 +15,7 @@ const (
 	fgWarn   = "#CE9726"
 	fgBad    = "#CE4B4F"
 	fgClaude = "#D97757"
+	fgGemini = "#4796E3"
 )
 
 // Template images for the macOS menu bar, rendered from the Nerd Font glyphs.
@@ -34,6 +35,7 @@ type report struct {
 	Tint    string // macOS icon color; empty keeps a monochrome template icon
 	PNG     []byte // template icon for the macOS menu bar
 	Today   float64
+	NoCost  bool       // quota only: no cost on the bar
 	Quotas  []quota    // one, or none without quota data
 	Rows    [][]string // optional header, recent days, then the month total
 	Notes   []string   // "" separates groups
@@ -325,7 +327,10 @@ func (r report) table() []string {
 
 // text is the plain line for launchers: "Claude $27.89 78%".
 func (r report) text() string {
-	s := r.Name + " " + usd(r.Today)
+	s := r.Name
+	if !r.NoCost {
+		s += " " + usd(r.Today)
+	}
 	if len(r.Quotas) > 0 {
 		s += " " + r.percentText()
 	}
@@ -335,10 +340,15 @@ func (r report) text() string {
 // pango renders the bar text for Waybar and i3status (markup = pango).
 func (r report) pango() string {
 	colors := map[string]string{"ok": fgGood, "warn": fgWarn, "crit": fgBad, "stale": fgDim}
-	out := fmt.Sprintf(`<span foreground="%s" font_family="Symbols Nerd Font Mono">%s</span> `, r.GlyphFG, r.Glyph) +
-		fmt.Sprintf(`<span foreground="%s">%s</span>`, fgText, usd(r.Today))
+	out := fmt.Sprintf(`<span foreground="%s" font_family="Symbols Nerd Font Mono">%s</span>`, r.GlyphFG, r.Glyph)
+	sep := " "
+	if !r.NoCost {
+		out += fmt.Sprintf(` <span foreground="%s">%s</span>`, fgText, usd(r.Today))
+		sep = "  "
+	}
 	for _, q := range r.Quotas {
-		out += fmt.Sprintf(`  <span foreground="%s">%s</span>`, colors[q.level()], q.text())
+		out += fmt.Sprintf(`%s<span foreground="%s">%s</span>`, sep, colors[q.level()], q.text())
+		sep = "  "
 	}
 	return out
 }
@@ -351,7 +361,10 @@ type waybarBlock struct {
 }
 
 func (r report) waybar() waybarBlock {
-	tip := fmt.Sprintf("<b>%s</b>  (%s)\n<tt>%s</tt>", r.Name, r.basis(), strings.Join(r.table(), "\n"))
+	tip := fmt.Sprintf("<b>%s</b>  (%s)", r.Name, r.basis())
+	if len(r.Rows) > 0 {
+		tip += "\n<tt>" + strings.Join(r.table(), "\n") + "</tt>"
+	}
 	if len(r.Notes) > 0 {
 		tip += "\n\n" + strings.Join(r.Notes, "\n")
 	}

@@ -105,6 +105,8 @@ func scanOpenCode(st *State, monthStart time.Time) {
 		if json.Unmarshal([]byte(r.Tokens), &t) != nil {
 			continue
 		}
+		// Not the file time: OpenCode writes the database when it imports other tools' sessions.
+		st.used("opencode", time.UnixMilli(r.T))
 		d := st.day(time.UnixMilli(r.T))
 		cost := openCodeCost(r.Provider, r.Model, r.Cost, t)
 		d.OpenCodeCost += cost
