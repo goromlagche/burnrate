@@ -41,7 +41,7 @@ With Go 1.22 or later, use `go install` as below. Without Go, download a binary 
 **Linux**
 
 ```sh
-go install github.com/goromlagche/burnrate@v0.4.2
+go install github.com/goromlagche/burnrate@v0.4.3
 burnrate install
 ```
 
@@ -60,7 +60,7 @@ Set `markup = "pango"` in `general`. Add `read_file` blocks for `~/.cache/burnra
 
 ```sh
 xcode-select --install   # once, to build the menu bar app
-go install github.com/goromlagche/burnrate@v0.4.2
+go install github.com/goromlagche/burnrate@v0.4.3
 burnrate install
 ```
 
