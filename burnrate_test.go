@@ -708,3 +708,29 @@ func TestLockSurvivesGC(t *testing.T) {
 		t.Fatal("got the lock after a GC: the first holder lost it")
 	}
 }
+
+// TestBadConfig: a config that does not parse gives the defaults, not a half-read config.
+func TestBadConfig(t *testing.T) {
+	home = t.TempDir()
+	dir := filepath.Join(home, ".config", "burnrate")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(dir, "config.json"), []byte(`{"disabled": ["codex"], "hide_idle_after_hours": 6,}`), 0o600)
+	if c := loadConfig(); len(c.Disabled) != 0 || c.HideIdleAfterHours != 0 {
+		t.Fatalf("bad config: got %+v, want defaults", c)
+	}
+	os.WriteFile(filepath.Join(dir, "config.json"), []byte(`{"disabled": ["codex"]}`), 0o600)
+	if c := loadConfig(); len(c.Disabled) != 1 {
+		t.Fatalf("good config: got %+v", c)
+	}
+}
+
+// TestPangoThemeColors: the cost takes the bar's CSS color, not a fixed one.
+func TestPangoThemeColors(t *testing.T) {
+	r := report{Name: "Codex", Glyph: "x", Today: 2.35, Quotas: []quota{{Percent: 18}}}
+	got := r.pango()
+	if strings.Contains(got, "#ebdbb2") || !strings.Contains(got, `<span font_family="Symbols Nerd Font Mono">x</span> $2.35`) {
+		t.Fatalf("pango = %q", got)
+	}
+}

@@ -1,5 +1,5 @@
 [Unit]
-Description=Write Claude/Codex usage for the status bar
+Description=Write Claude Code, Codex, OpenCode and agy usage for the status bar
 
 [Service]
 Type=oneshot

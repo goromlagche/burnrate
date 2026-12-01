@@ -252,8 +252,15 @@ type claudeAccount struct {
 }
 
 func loadConfig() (c config) {
-	if b, err := os.ReadFile(filepath.Join(home, ".config", "burnrate", "config.json")); err == nil {
-		_ = json.Unmarshal(b, &c)
+	path := filepath.Join(home, ".config", "burnrate", "config.json")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return c
+	}
+	// A typo, such as a trailing comma, would otherwise drop every setting without a word.
+	if err := json.Unmarshal(b, &c); err != nil {
+		fmt.Fprintf(os.Stderr, "config %s: %v; using defaults\n", path, err)
+		return config{}
 	}
 	return c
 }

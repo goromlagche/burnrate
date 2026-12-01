@@ -120,7 +120,7 @@ func scanOpenCode(st *State, monthStart time.Time) {
 
 func openCodeReport(st *State) report {
 	r := report{Name: "OpenCode", Basis: "billed, or estimate at API prices for subscriptions",
-		Glyph: "\uea85", GlyphFG: fgText, PNG: pngOpenCode, Today: todayUsage(st).OpenCodeCost} // cod-terminal; Nerd Fonts has no OpenCode logo
+		Glyph: "\uea85", PNG: pngOpenCode, Today: todayUsage(st).OpenCodeCost} // cod-terminal; Nerd Fonts has no OpenCode logo
 	month, by := 0.0, map[string]float64{}
 	for _, d := range st.Days {
 		month += d.OpenCodeCost

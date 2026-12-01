@@ -7,9 +7,9 @@ import (
 	"time"
 )
 
-// Colors match a gruvbox-dark bar.
+// Status colors, readable on dark and light bars. Plain text, the cost and
+// the Codex and OpenCode icons, takes the bar's own CSS color.
 const (
-	fgText   = "#ebdbb2"
 	fgDim    = "#928374"
 	fgGood   = "#36E592"
 	fgWarn   = "#CE9726"
@@ -227,7 +227,7 @@ func limitNote(name string, percent float64, resetsAt time.Time) string {
 }
 
 func codexReport(st *State) report {
-	r := report{Name: "Codex", Glyph: "", GlyphFG: fgText, PNG: pngCodex, Today: todayUsage(st).CodexCost}
+	r := report{Name: "Codex", Glyph: "", PNG: pngCodex, Today: todayUsage(st).CodexCost}
 	for _, k := range recentDays(st, 7) {
 		d := st.Days[k]
 		r.Rows = append(r.Rows, []string{k[5:], usd(d.CodexCost), humanTokens(d.CodexTokens)})
@@ -344,10 +344,14 @@ func (r report) text() string {
 // pango renders the bar text for Waybar and i3status (markup = pango).
 func (r report) pango() string {
 	colors := map[string]string{"ok": fgGood, "warn": fgWarn, "crit": fgBad, "stale": fgDim}
-	out := fmt.Sprintf(`<span foreground="%s" font_family="Symbols Nerd Font Mono">%s</span>`, r.GlyphFG, r.Glyph)
+	fg := ""
+	if r.GlyphFG != "" {
+		fg = fmt.Sprintf(` foreground="%s"`, r.GlyphFG)
+	}
+	out := fmt.Sprintf(`<span%s font_family="Symbols Nerd Font Mono">%s</span>`, fg, r.Glyph)
 	sep := " "
 	if !r.NoCost {
-		out += fmt.Sprintf(` <span foreground="%s">%s</span>`, fgText, usd(r.Today))
+		out += " " + usd(r.Today)
 		sep = "  "
 	}
 	for _, q := range r.Quotas {
