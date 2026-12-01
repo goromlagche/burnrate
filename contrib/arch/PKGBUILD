@@ -6,6 +6,7 @@ pkgdesc="Claude Code, Codex, OpenCode and agy cost and quota in your status bar"
 arch=('x86_64' 'aarch64')
 url="https://github.com/goromlagche/burnrate"
 license=('MIT')
+options=('!debug' '!strip')
 provides=('burnrate')
 conflicts=('burnrate')
 optdepends=('waybar: show the modules'
