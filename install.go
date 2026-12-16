@@ -35,12 +35,24 @@ func hasPlasma() bool {
 // installPlasmoid writes the Plasma widget, pointed at this binary.
 func installPlasmoid(bin string) error {
 	src := "contrib/plasma/" + plasmoidID + "/"
+	quoted := qmlShellQuote(bin)
 	for _, f := range []string{"metadata.json", "contents/ui/main.qml"} {
-		if err := writeTemplate(src+f, filepath.Join(plasmoidDir, f), "@BIN@", bin); err != nil {
+		if err := writeTemplate(src+f, filepath.Join(plasmoidDir, f), "@BIN@", quoted); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// systemdQuote escapes a path for a double-quoted systemd ExecStart value.
+func systemdQuote(s string) string {
+	return strings.NewReplacer(`\`, `\\`, `"`, `\"`, `%`, `%%`).Replace(s)
+}
+
+// qmlShellQuote escapes a path embedded inside "'@BIN@' ..." in QML.
+func qmlShellQuote(s string) string {
+	sh := strings.ReplaceAll(s, "'", `'\''`)
+	return strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(sh)
 }
 
 // install runs burnrate every 15 seconds: a systemd user timer on Linux, a menu
@@ -56,7 +68,7 @@ func install() error {
 	switch runtime.GOOS {
 	case "linux":
 		for _, name := range []string{"burnrate.service", "burnrate.timer"} {
-			if err := writeTemplate("contrib/linux/"+name, filepath.Join(unitDir, name), "@BIN@", bin); err != nil {
+			if err := writeTemplate("contrib/linux/"+name, filepath.Join(unitDir, name), "@BIN@", systemdQuote(bin)); err != nil {
 				return err
 			}
 		}
@@ -81,7 +93,7 @@ func install() error {
 		if err := run("swiftc", "-O", src, "-o", bar); err != nil {
 			return fmt.Errorf("%w (install Xcode Command Line Tools: xcode-select --install)", err)
 		}
-		if err := writeTemplate("contrib/macos/burnrate.plist", agent, "@BAR@", bar, "@BIN@", bin); err != nil {
+		if err := writeTemplate("contrib/macos/burnrate.plist", agent, "@BAR@", pangoEscape(bar), "@BIN@", pangoEscape(bin)); err != nil {
 			return err
 		}
 		_ = exec.Command("launchctl", "bootout", launchID, agent).Run()

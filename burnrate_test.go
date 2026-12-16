@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -188,9 +190,12 @@ func TestLimitPastReset(t *testing.T) {
 }
 
 func TestMultiAccount(t *testing.T) {
+	savedHome, savedCfg, savedNow, savedToday, savedMonth := home, cfg, now, today, month
+	defer func() { home, cfg, now, today, month = savedHome, savedCfg, savedNow, savedToday, savedMonth }()
+	now = time.Date(2026, 6, 15, 14, 0, 0, 0, time.Local)
+	today = now.Format("2006-01-02")
+	month = now.Format("2006-01")
 	home = t.TempDir()
-	saved := cfg
-	defer func() { cfg = saved }()
 	cfg.ClaudeAccounts = []claudeAccount{{Name: "work", Dir: "~/.claude"}, {Name: "personal", Dir: "~/.claude-personal"}}
 	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.Local)
 	st := &State{Files: map[string]FileState{}, Seen: map[string]bool{}, Days: map[string]*Day{},
@@ -760,13 +765,14 @@ func TestI3Text(t *testing.T) {
 }
 
 func TestWaybarTooltipMarkup(t *testing.T) {
+	yesterday := now.AddDate(0, 0, -1).Format("01-02")
 	r := report{
 		Name:    "Claude",
 		Glyph:   "✳",
 		GlyphFG: fgClaude,
 		Rows: [][]string{
 			{"", "work & co", "personal", "total"},
-			{"12-16", "$2.10", "$9.92", "$12.02"},
+			{yesterday, "$2.10", "$9.92", "$12.02"},
 			{today[5:], "$4.20", "$19.85", "$24.05"},
 			{"month", "$65.46", "$121.95", "$187.41"},
 		},
@@ -784,7 +790,7 @@ func TestWaybarTooltipMarkup(t *testing.T) {
 	for _, want := range []string{
 		`<span foreground="` + fgClaude + `" size="large" font_family="Symbols Nerd Font Mono">✳</span> <span size="large"><b>Claude</b></span>  <span size="small" foreground="` + fgDim + `">estimate at API prices</span>`,
 		`<span foreground="` + fgDim + `">       work &amp; co  personal    total</span>`,
-		`<span foreground="` + fgDim + `">12-16</span>      $2.10     $9.92   $12.02  <span foreground="` + fgClaude + `">▄▄▄</span>`,
+		`<span foreground="` + fgDim + `">` + yesterday + `</span>      $2.10     $9.92   $12.02  <span foreground="` + fgClaude + `">▄▄▄</span>`,
 		`<b>` + today[5:] + `      $4.20    $19.85   $24.05</b>  <span foreground="` + fgClaude + `">▄▄▄▄▄▄</span>`,
 		`<span foreground="` + fgTrack + `">` + strings.Repeat("─", 43) + `</span>`,
 		`<b>month     $65.46   $121.95  $187.41</b>`,
@@ -909,5 +915,574 @@ func TestInstallPlasmoid(t *testing.T) {
 	b, _ := os.ReadFile(filepath.Join(plasmoidDir, "metadata.json"))
 	if json.Unmarshal(b, &meta) != nil || meta.KPlugin.Id != "org.goromlagche.burnrate" {
 		t.Fatalf("metadata.json: %s", b)
+	}
+}
+
+func TestClaudeStreamingDeltaAndEmptyID(t *testing.T) {
+	savedHome := home
+	defer func() { home = savedHome }()
+	home = t.TempDir()
+	ts1 := now.UTC().Format(time.RFC3339Nano)
+	ts2 := now.Add(time.Second).UTC().Format(time.RFC3339Nano)
+	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.Local)
+	st := &State{Files: map[string]FileState{}, Days: map[string]*Day{}}
+
+	logPath := filepath.Join(home, ".claude", "projects", "p", "s.jsonl")
+	// Initial thinking block logs small output_tokens; final block logs full output_tokens.
+	chunk1 := `{"type":"assistant","timestamp":"` + ts1 + `","requestId":"req_1","message":{"id":"msg_1","model":"claude-opus-5-5","usage":{"input_tokens":1000000,"output_tokens":3}}}`
+	chunk2 := `{"type":"assistant","timestamp":"` + ts1 + `","requestId":"req_1","message":{"id":"msg_1","model":"claude-opus-5-5","usage":{"input_tokens":1000000,"output_tokens":3}}}`
+	chunk3 := `{"type":"assistant","timestamp":"` + ts1 + `","requestId":"req_1","message":{"id":"msg_1","model":"claude-opus-5-5","usage":{"input_tokens":1000000,"output_tokens":1000000}}}`
+	writeLog(t, logPath, chunk1, chunk2)
+	scanClaude(st, monthStart)
+	// First scan sees chunk1: $4 in + $0.00006 out.
+	if got := st.Days[today].ClaudeCost; !near(got, 4.00006) {
+		t.Fatalf("after chunk1 = %v, want 4.00006", got)
+	}
+	// Next scan sees final chunk3: bills the missing output delta to reach $24 total.
+	writeLog(t, logPath, chunk3)
+	// A resumed session replaying chunk1 and chunk3 must not add anything.
+	writeLog(t, filepath.Join(home, ".claude", "projects", "p", "resumed.jsonl"), chunk1, chunk3)
+	scanClaude(st, monthStart)
+	if got := st.Days[today].ClaudeCost; !near(got, 24) {
+		t.Fatalf("after final chunk + resume = %v, want 24", got)
+	}
+
+	// Two entries without message.id or requestId must not collapse onto ":".
+	noID1 := `{"type":"assistant","timestamp":"` + ts1 + `","message":{"model":"claude-opus-5-5","usage":{"input_tokens":1000000,"output_tokens":0}}}`
+	noID2 := `{"type":"assistant","timestamp":"` + ts2 + `","message":{"model":"claude-opus-5-5","usage":{"input_tokens":1000000,"output_tokens":0}}}`
+	writeLog(t, logPath, noID1, noID2)
+	scanClaude(st, monthStart)
+	if got := st.Days[today].ClaudeCost; !near(got, 32) {
+		t.Fatalf("after empty-ID lines = %v, want 32", got)
+	}
+}
+
+func TestAccountsChangeInvalidatesState(t *testing.T) {
+	savedHome, savedCache, savedCfg, savedNow, savedToday, savedMonth := home, cacheDir, cfg, now, today, month
+	defer func() {
+		home, cacheDir, cfg, now, today, month = savedHome, savedCache, savedCfg, savedNow, savedToday, savedMonth
+	}()
+	now = time.Date(2026, 6, 15, 14, 0, 0, 0, time.Local)
+	today, month = now.Format("2006-01-02"), now.Format("2006-01")
+	home, cacheDir = t.TempDir(), t.TempDir()
+	cfg = config{}
+	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.Local)
+
+	ts := now.UTC().Format(time.RFC3339)
+	prompt := `{"type":"user","timestamp":"` + ts + `","message":{"role":"user","content":"hi"}}`
+	reply := `{"type":"assistant","timestamp":"` + ts + `","requestId":"r1","message":{"id":"m1","model":"claude-opus-5-5","usage":{"input_tokens":1000000,"output_tokens":0}}}`
+	writeLog(t, filepath.Join(home, ".claude", "projects", "p", "s.jsonl"), prompt, reply)
+
+	// First run with default single account ("claude"), as burnrate install does.
+	st := loadState()
+	scanClaude(st, monthStart)
+	if err := saveState(st); err != nil {
+		t.Fatal(err)
+	}
+
+	// User adds claude_accounts naming ~/.claude as "work".
+	cfg.ClaudeAccounts = []claudeAccount{
+		{Name: "work", Dir: "~/.claude"},
+		{Name: "personal", Dir: "~/.claude-personal"},
+	}
+	st = loadState()
+	scanClaude(st, monthStart)
+	d := st.Days[today]
+	if d == nil || !near(d.ClaudeBy["work"], 4) || !near(d.ClaudeCost, 4) || st.Prompted["work"].IsZero() {
+		t.Fatalf("after account config change: day=%+v prompted=%+v", d, st.Prompted)
+	}
+	if err := saveState(st); err != nil {
+		t.Fatal(err)
+	}
+
+	// Month rollover with unchanged accounts preserves Prompted.
+	now = time.Date(2026, 7, 1, 0, 5, 0, 0, time.Local)
+	today, month = now.Format("2006-01-02"), now.Format("2006-01")
+	st = loadState()
+	if st.Prompted["work"].IsZero() {
+		t.Fatal("month rollover with unchanged accounts cleared Prompted")
+	}
+}
+
+func TestHideIdleMonthBoundary(t *testing.T) {
+	savedHome, savedCfg, savedNow, savedToday, savedMonth := home, cfg, now, today, month
+	defer func() { home, cfg, now, today, month = savedHome, savedCfg, savedNow, savedToday, savedMonth }()
+	now = time.Date(2026, 5, 1, 0, 30, 0, 0, time.Local)
+	today, month = now.Format("2006-01-02"), now.Format("2006-01")
+	home = t.TempDir()
+	cfg = config{HideIdleAfterHours: 6}
+	monthStart := time.Date(2026, 5, 1, 0, 0, 0, 0, time.Local)
+	oneHourAgo := now.Add(-time.Hour) // 2026-04-30 23:30
+
+	claudeLog := filepath.Join(home, ".claude", "projects", "p", "s.jsonl")
+	writeLog(t, claudeLog, `{}`)
+	os.Chtimes(claudeLog, oneHourAgo, oneHourAgo)
+
+	codexLog := filepath.Join(home, ".codex", "sessions", "2026/04/30", "rollout.jsonl")
+	writeLog(t, codexLog, `{}`)
+	os.Chtimes(codexLog, oneHourAgo, oneHourAgo)
+
+	st := &State{Files: map[string]FileState{}, Days: map[string]*Day{}}
+	scanClaude(st, monthStart)
+	scanCodex(st, monthStart)
+	if !active(st, "claude") || !active(st, "codex") {
+		t.Fatalf("hidden across month boundary: lastUsed=%+v", st.LastUsed)
+	}
+
+	if _, err := exec.LookPath("sqlite3"); err == nil {
+		t.Setenv("XDG_DATA_HOME", t.TempDir())
+		db := openCodeDB()
+		if err := os.MkdirAll(filepath.Dir(db), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		ms := strconv.FormatInt(oneHourAgo.UnixMilli(), 10)
+		sql := `create table session_v2 (id text, metadata text);
+create table session_message (session_id text, type text, time_created integer, data text);
+insert into session_v2 values ('s1', null);
+insert into session_message values ('s1', 'assistant', ` + ms + `, '{"model":{"providerID":"opencode","id":"m"},"cost":5,"tokens":{"input":100,"output":0,"reasoning":0,"cache":{"read":0,"write":0}}}');`
+		if out, err := exec.Command("sqlite3", db, sql).CombinedOutput(); err != nil {
+			t.Fatalf("sqlite3: %v %s", err, out)
+		}
+		scanOpenCode(st, monthStart)
+		if !active(st, "opencode") {
+			t.Fatalf("opencode hidden across month boundary: lastUsed=%+v", st.LastUsed)
+		}
+		if len(st.Days) != 0 {
+			t.Fatalf("last month's opencode message billed into new month: %+v", st.Days)
+		}
+	}
+}
+
+func TestOpenCodeEdgeCases(t *testing.T) {
+	// openCodeTime handles null, empty string, RFC3339, and Unix ms.
+	var ts openCodeTime
+	for _, raw := range []string{"null", `""`, "0"} {
+		if err := json.Unmarshal([]byte(raw), &ts); err != nil || ts != 0 {
+			t.Fatalf("unmarshal %s: ts=%v err=%v", raw, ts, err)
+		}
+	}
+	if _, err := exec.LookPath("sqlite3"); err == nil {
+		t.Setenv("XDG_DATA_HOME", t.TempDir())
+		db := openCodeDB()
+		if err := os.MkdirAll(filepath.Dir(db), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		sql := `create table credential (integration_id text, active integer, value text);
+insert into credential values ('opencode', 1, '{"type":"oauth","access":"tok","metadata":{"orgID":"org1","orgName":"Team"}}');`
+		if out, err := exec.Command("sqlite3", db, sql).CombinedOutput(); err != nil {
+			t.Fatalf("sqlite3: %v %s", err, out)
+		}
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// Unpicked budget at 300% must not beat picked budget; null resetsAt must parse.
+			w.Write([]byte(`[{"limitDollars":10,"spentDollars":30,"picked":false,"resetsAt":null},
+				{"limitDollars":100,"spentDollars":120,"picked":true,"resetsAt":null}]`))
+		}))
+		defer srv.Close()
+		saved := openCodeBudgetURL
+		defer func() { openCodeBudgetURL = saved }()
+		openCodeBudgetURL = func(string) string { return srv.URL }
+
+		var b OpenCodeBudget
+		if err := fetchOpenCodeBudget(&b); err != nil {
+			t.Fatal(err)
+		}
+		if b.Limit != 100 || b.Spent != 120 || b.ResetsAt != 0 {
+			t.Fatalf("budget = %+v", b)
+		}
+		r := openCodeReport(&State{Days: map[string]*Day{}, Budget: b})
+		if !strings.Contains(r.Notes[0], "$0.00 left") {
+			t.Fatalf("over-budget left = %q, want $0.00 left", r.Notes[0])
+		}
+		if r.Notes[len(r.Notes)-1] == "" {
+			t.Fatalf("trailing empty separator in notes: %q", r.Notes)
+		}
+	}
+}
+
+func TestPangoEscapesTagAndAccountParens(t *testing.T) {
+	reset := now.Add(4 * time.Hour)
+	r := report{
+		Name:   "Claude",
+		Glyph:  "x",
+		Today:  1,
+		Quotas: []quota{{Tag: "A&B", Percent: 10}, {Tag: "X<Y>", Percent: 48, ResetsAt: reset, Window: sessionWindow}},
+	}
+	got := r.pango()
+	if !strings.Contains(got, "A&amp;B 10%") || !strings.Contains(got, "X&lt;Y&gt; 48%") {
+		t.Fatalf("unescaped pango = %q", got)
+	}
+	noQuota := report{Name: "Claude", Glyph: "x", Today: 4, Tag: "W&P"}
+	if p := noQuota.pango(); !strings.Contains(p, "W&amp;P") {
+		t.Fatalf("unescaped fallback tag = %q", p)
+	}
+	if s := styleAccount("● work (old) (Team)", fgClaude); !strings.Contains(s, "<b>work (old)</b>") || !strings.Contains(s, ">Team<") {
+		t.Fatalf("styleAccount = %q", s)
+	}
+}
+
+func TestCodexZeroResetAndSpendReset(t *testing.T) {
+	st := &State{
+		Days: map[string]*Day{},
+		Codex: CodexQuota{
+			UsedPercent: 42, WindowMinutes: 300, ResetsAt: 0,
+			SeenAt: now,
+		},
+		Spend: CodexSpend{Limit: 1000, Used: 500, Percent: 50, ResetsAt: 0, FetchedAt: now},
+	}
+	r := codexReport(st)
+	if r.percentText() != "42%" {
+		t.Fatalf("zero reset wiped percent: %q", r.percentText())
+	}
+	for _, n := range r.Notes {
+		if strings.Contains(n, "01 Jan") || strings.Contains(n, "31 Dec") {
+			t.Fatalf("epoch date leaked into note: %q", n)
+		}
+	}
+
+	// Exhausted limit with zero ResetsAt still switches to monthly credits.
+	st.Codex.UsedPercent = 100
+	if got := codexReport(st).percentText(); got != "50%" {
+		t.Fatalf("blocked without reset time = %q, want 50%% credits", got)
+	}
+
+	// Past-reset CodexSpend clears to 0%.
+	st.Spend.ResetsAt = now.Add(-time.Hour).Unix()
+	r = codexReport(st)
+	if r.percentText() != "0%" || !strings.Contains(strings.Join(r.Notes, "\n"), "0 / 1000 used") {
+		t.Fatalf("past-reset spend = %q notes=%q", r.percentText(), r.Notes)
+	}
+
+	// Claude: 100% limit without ResetsAt switches to credits; credits-only response shows c.Percent.
+	cq := ClaudeQuota{Limits: []PlanLimit{{Kind: "weekly_scoped", Percent: 100}}, Limit: 500, Percent: 17}
+	if p, _, _ := cq.pool(); !near(p, 17) {
+		t.Fatalf("claude blocked without reset = %v, want 17", p)
+	}
+	creditsOnly := ClaudeQuota{Limit: 500, Percent: 33}
+	if p, _, _ := creditsOnly.pool(); !near(p, 33) {
+		t.Fatalf("claude credits-only = %v, want 33", p)
+	}
+}
+
+func TestCodexNullTotalOlderSessionAndDatedModel(t *testing.T) {
+	savedHome := home
+	defer func() { home = savedHome }()
+	home = t.TempDir()
+	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.Local)
+	st := &State{Files: map[string]FileState{}, Days: map[string]*Day{}}
+
+	ts1 := now.UTC().Format(time.RFC3339Nano)
+	ts2 := now.Add(time.Second).UTC().Format(time.RFC3339Nano)
+	// Resumed session originally started over a year ago, with null total_token_usage and dated model.
+	oldLog := filepath.Join(home, ".codex", "sessions", "2025/01/01", "rollout.jsonl")
+	ctx := `{"timestamp":"` + ts1 + `","type":"turn_context","payload":{"model":"gpt-6.1-sol-2026-08-01","turn_id":"t1"}}`
+	ev := func(ts string) string {
+		return `{"timestamp":"` + ts + `","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":null,"last_token_usage":{"input_tokens":100000,"output_tokens":0}}}}`
+	}
+	writeLog(t, oldLog, ctx, ev(ts1), ev(ts2))
+	scanCodex(st, monthStart)
+	d := st.Days[today]
+	// 2 events * 100K input * $2/M = $0.40
+	if d == nil || d.CodexTokens != 200_000 || !near(d.CodexCost, 0.4) {
+		t.Fatalf("codex day = %+v, want 200k tokens and $0.40", d)
+	}
+	// Non-dated suffix like -mini must not match gpt-6.1-sol.
+	if got := (codexUsage{Input: 100_000}).cost("gpt-6.1-sol-mini", false); got != 0 {
+		t.Fatalf("non-dated variant priced at %v, want 0", got)
+	}
+}
+
+func TestThresholdRoundingConsistency(t *testing.T) {
+	if got := (quota{Percent: 84.6}).level(); got != "crit" {
+		t.Fatalf("84.6%% level = %q, want crit", got)
+	}
+	if got := (quota{Percent: 59.6}).level(); got != "warn" {
+		t.Fatalf("59.6%% level = %q, want warn", got)
+	}
+	reset := now.Add(4 * time.Hour) // 20% elapsed in 5h window
+	if ratio, lvl := paceStatus(39.2, reset, sessionWindow); lvl != "crit" || !near(ratio, 1.96) {
+		t.Fatalf("1.96x pace = %.2f %q, want 1.96 crit", ratio, lvl)
+	}
+	r := report{Name: "agy", NoCost: true, Quotas: []quota{{Percent: 39.2, ResetsAt: reset, Window: sessionWindow}}}
+	if m := r.menubar(); m.Pace != "crit" {
+		t.Fatalf("menubar pace = %q, want crit", m.Pace)
+	}
+}
+
+func TestSymlinksAndCleanPaths(t *testing.T) {
+	savedHome, savedCfg := home, cfg
+	defer func() { home, cfg = savedHome, savedCfg }()
+	home = t.TempDir()
+	cfg = config{}
+	target := t.TempDir()
+	ts := now.UTC().Format(time.RFC3339)
+	reply := `{"type":"assistant","timestamp":"` + ts + `","requestId":"r1","message":{"id":"m1","model":"claude-opus-5-5","usage":{"input_tokens":1000000,"output_tokens":0}}}`
+	writeLog(t, filepath.Join(target, "projects", "p", "s.jsonl"), reply)
+	writeLog(t, filepath.Join(target, ".claude.json"), "{}")
+
+	// Symlink ~/.claude-work -> target and verify discovery + scanning.
+	link := filepath.Join(home, ".claude-work")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLAUDE_CONFIG_DIR", link+"/")
+	dirs := claudeDirs()
+	if len(dirs) != 1 || dirs[0] != link {
+		t.Fatalf("claudeDirs = %v, want [%s]", dirs, link)
+	}
+	cfg.ClaudeAccounts = []claudeAccount{{Name: "work", Dir: link + "/"}}
+	if got := claudeAccounts()[0].Dir; got != link {
+		t.Fatalf("uncleaned dir = %q, want %q", got, link)
+	}
+	st := &State{Files: map[string]FileState{}, Days: map[string]*Day{}}
+	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.Local)
+	scanClaude(st, monthStart)
+	if d := st.Days[today]; d == nil || !near(d.ClaudeCost, 4) {
+		t.Fatalf("symlink scan failed: %+v", d)
+	}
+}
+
+func TestRecentDaysPerToolAndMultiAccountNoQuota(t *testing.T) {
+	savedCfg := cfg
+	defer func() { cfg = savedCfg }()
+	st := &State{
+		Days: map[string]*Day{
+			today: {ClaudeCost: 12, ClaudeBy: map[string]float64{"work": 8, "personal": 4}},
+		},
+		Prompted: map[string]time.Time{"work": now.Add(-time.Hour), "personal": now},
+		Claude:   map[string]ClaudeQuota{"personal": {TriedAt: now}},
+	}
+	// Codex has no usage today, so its table has only the month row.
+	if rows := codexReport(st).Rows; len(rows) != 1 || rows[0][0] != "month" {
+		t.Fatalf("codex rows polluted by claude day: %v", rows)
+	}
+	if rows := openCodeReport(st).Rows; len(rows) != 1 || rows[0][0] != "month" {
+		t.Fatalf("opencode rows polluted by claude day: %v", rows)
+	}
+
+	// Multi-account Claude without quota on active account still tags the bar and marks tooltip.
+	cfg.ClaudeAccounts = []claudeAccount{{Name: "work", Dir: "~/.claude"}, {Name: "personal", Dir: "~/.claude-personal"}}
+	r := claudeReport(st)
+	if r.text() != "Claude $4.00 P" || r.menubar().Tag != "P" || r.menubar().Title != "$4.00  P" {
+		t.Fatalf("multi-account no-quota bar = %q menubar=%+v", r.text(), r.menubar())
+	}
+	if notes := strings.Join(r.Notes, "\n"); !strings.Contains(notes, "● personal") || !strings.Contains(notes, "Quota unavailable") {
+		t.Fatalf("multi-account no-quota notes = %q", notes)
+	}
+}
+
+func TestInstallQuoting(t *testing.T) {
+	if got := systemdQuote(`/opt/my "bin"/100%\burnrate`); got != `/opt/my \"bin\"/100%%\\burnrate` {
+		t.Fatalf("systemdQuote = %q", got)
+	}
+	saved := plasmoidDir
+	plasmoidDir = filepath.Join(t.TempDir(), "org.goromlagche.burnrate")
+	defer func() { plasmoidDir = saved }()
+	if err := installPlasmoid(`/home/o'connor/bin/burnrate`); err != nil {
+		t.Fatal(err)
+	}
+	qml, err := os.ReadFile(filepath.Join(plasmoidDir, "contents", "ui", "main.qml"))
+	if err != nil || !strings.Contains(string(qml), `"'/home/o'\\''connor/bin/burnrate' --menubar"`) {
+		t.Fatalf("escaped qml = %v\n%s", err, qml)
+	}
+}
+
+func TestPaceWindowsClaudeAndAgy(t *testing.T) {
+	// A remaining time far past the assumed window (e.g. weekly reset checked against 5h)
+	// must not clamp elapsed time to 5% and emit a bogus 9.9x warning.
+	if ratio, lvl := paceStatus(88, now.Add(67*time.Hour), sessionWindow); lvl != "" || ratio != 0 {
+		t.Fatalf("mismatched window gave %.1f %q, want empty", ratio, lvl)
+	}
+	// Small server rounding/clock skew (+10m on a 5h window) still warns when burning fast.
+	if _, lvl := paceStatus(40, now.Add(sessionWindow+10*time.Minute), sessionWindow); lvl != "crit" {
+		t.Fatalf("small skew = %q, want crit", lvl)
+	}
+	// 99.6% rounds to 100% and must not display 100%▲.
+	if _, lvl := paceStatus(99.6, now.Add(4*time.Hour), sessionWindow); lvl != "" {
+		t.Fatalf("99.6%% gave %q, want empty", lvl)
+	}
+
+	// agy weekly bucket (88% with ~67h left -> 60% elapsed -> 1.46x, below 1.5x warn)
+	// must infer weeklyWindow rather than 5h sessionWindow (which produced 9.9x).
+	weeklyReset := now.Add(67 * time.Hour)
+	q := agyQuota{
+		FetchedAt: now,
+		Groups: []agyGroup{
+			{Name: "Gemini", Percent: 87.6, ResetsAt: weeklyReset},
+			{Name: "Claude and GPT", Percent: 40, ResetsAt: now.Add(4 * time.Hour), WindowMinutes: 300},
+		},
+	}
+	r := agyReport(&State{Agy: q})
+	if strings.Contains(r.Notes[0], "▲") || strings.Contains(r.Quotas[0].text(), "▲") {
+		t.Fatalf("agy weekly Gemini wrongly flagged pace: bar=%q note=%q", r.Quotas[0].text(), r.Notes[0])
+	}
+	if !strings.Contains(r.Notes[1], "▲ 2.0× pace") || !strings.Contains(r.Quotas[1].text(), "40%▲") {
+		t.Fatalf("agy 5h Claude and GPT missed pace: bar=%q note=%q", r.Quotas[1].text(), r.Notes[1])
+	}
+	// Raising weekly Gemini to 92% (92 / 60.1 = 1.53x) triggers genuine weekly warn pace.
+	q.Groups[0].Percent = 92
+	r = agyReport(&State{Agy: q})
+	if !strings.Contains(r.Notes[0], "▲ 1.5× pace") {
+		t.Fatalf("agy weekly Gemini genuine pace = %q, want ▲ 1.5× pace", r.Notes[0])
+	}
+
+	// fetchAgyQuota remembers weekly WindowMinutes across the same reset cycle even
+	// once <5h remain, preventing a late-week flip to 5h.
+	savedHome, savedURL := home, agyQuotaURL
+	defer func() { home, agyQuotaURL = savedHome, savedURL }()
+	home = t.TempDir()
+	if err := os.MkdirAll(agyDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	tok := `{"token":{"access_token":"tok","expiry":"2099-01-01T00:00:00Z"}}`
+	os.WriteFile(filepath.Join(agyDir(), "antigravity-oauth-token"), []byte(tok), 0o600)
+
+	nearReset := now.Add(4 * time.Hour).UTC().Truncate(time.Second)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"buckets":[{"modelId":"gemini-3-flash","remainingFraction":0.12,"resetTime":"` +
+			nearReset.Format(time.RFC3339) + `"}]}`))
+	}))
+	defer srv.Close()
+	agyQuotaURL = srv.URL
+
+	prev := agyQuota{Groups: []agyGroup{{Name: "Gemini", Percent: 80, ResetsAt: nearReset, WindowMinutes: int64(weeklyWindow / time.Minute)}}}
+	if err := fetchAgyQuota(&prev); err != nil {
+		t.Fatal(err)
+	}
+	if prev.Groups[0].WindowMinutes != int64(weeklyWindow/time.Minute) {
+		t.Fatalf("weekly WindowMinutes flipped near reset: %+v", prev.Groups[0])
+	}
+	if r := agyReport(&State{Agy: prev}); strings.Contains(r.Notes[0], "▲") {
+		t.Fatalf("weekly bucket near reset wrongly flagged pace: %q", r.Notes[0])
+	}
+
+	// Claude: unknown limit kinds disable pace, and stale quotas hide pace in tooltips too.
+	if got := (PlanLimit{Kind: "monthly", Name: "Monthly"}).window(); got != 0 {
+		t.Fatalf("unknown PlanLimit kind window = %v, want 0", got)
+	}
+	staleClaude := ClaudeQuota{
+		FetchedAt: now.Add(-time.Hour),
+		Limits:    []PlanLimit{{Kind: "session", Name: "Session", Percent: 50, ResetsAt: now.Add(4 * time.Hour)}},
+	}
+	cr := claudeReport(&State{Days: map[string]*Day{}, Claude: map[string]ClaudeQuota{"claude": staleClaude}})
+	if strings.Contains(strings.Join(cr.Notes, "\n"), "▲") {
+		t.Fatalf("stale claude tooltip still showed pace: %q", cr.Notes)
+	}
+}
+
+func TestAgyWindowLearning(t *testing.T) {
+	short := now.Add(3 * time.Hour)
+	// First sight with a short time to the reset: 5h or the end of a week. No pace.
+	if got := agyWindow(nil, short, now); got != 0 {
+		t.Fatalf("first sight = %v, want 0", got)
+	}
+	q := agyQuota{FetchedAt: now, Groups: []agyGroup{{Name: "Gemini", Percent: 90, ResetsAt: short}}}
+	if r := agyReport(&State{Agy: q}); strings.Contains(r.Quotas[0].text(), "▲") || strings.Contains(r.Notes[0], "▲") {
+		t.Fatalf("late-week first sight flagged pace: bar=%q note=%q", r.Quotas[0].text(), r.Notes[0])
+	}
+	// Same reset seen again: still unknown.
+	unknown := &agyGroup{ResetsAt: short}
+	if got := agyWindow(unknown, short, now); got != 0 {
+		t.Fatalf("same reset = %v, want 0", got)
+	}
+	// The reset moved to a new cycle that is not a week later: a 5-hour window.
+	if got := agyWindow(&agyGroup{ResetsAt: now.Add(-2 * time.Hour)}, short, now); got != sessionWindow {
+		t.Fatalf("new short cycle = %v, want %v", got, sessionWindow)
+	}
+	// The reset moved by a week: a weekly window.
+	if got := agyWindow(&agyGroup{ResetsAt: short.Add(-weeklyWindow)}, short, now); got != weeklyWindow {
+		t.Fatalf("week-later cycle = %v, want %v", got, weeklyWindow)
+	}
+	// A learned window carries into the next cycle.
+	if got := agyWindow(&agyGroup{ResetsAt: now.Add(-time.Hour), WindowMinutes: 300}, short, now); got != sessionWindow {
+		t.Fatalf("learned window = %v, want %v", got, sessionWindow)
+	}
+	// Far reset: weekly, whatever came before.
+	if got := agyWindow(&agyGroup{WindowMinutes: 300}, now.Add(3*24*time.Hour), now); got != weeklyWindow {
+		t.Fatalf("far reset = %v, want %v", got, weeklyWindow)
+	}
+}
+
+func TestClaudePoolWindowAndRoundedBlock(t *testing.T) {
+	// An unknown limit kind has no window, so the bar shows no pace, like the tooltip.
+	c := ClaudeQuota{FetchedAt: now, Limits: []PlanLimit{{Kind: "daily", Name: "Daily", Percent: 70, ResetsAt: now.Add(5 * 24 * time.Hour)}}}
+	if _, _, w := c.pool(); w != 0 {
+		t.Fatalf("unknown kind window = %v, want 0", w)
+	}
+	// 99.6% reads "100%", so it switches to credits.
+	c = ClaudeQuota{Limit: 500, Percent: 10, Limits: []PlanLimit{{Kind: "session", Percent: 99.6, ResetsAt: now.Add(time.Hour)}}}
+	if p, _, _ := c.pool(); !near(p, 10) {
+		t.Fatalf("99.6%% session = %v, want credits 10", p)
+	}
+	st := &State{Days: map[string]*Day{},
+		Codex: CodexQuota{UsedPercent: 99.6, WindowMinutes: 300, ResetsAt: now.Add(time.Hour).Unix(), SeenAt: now},
+		Spend: CodexSpend{Limit: 1000, Used: 200, Percent: 20, FetchedAt: now}}
+	if got := codexReport(st).percentText(); got != "20%" {
+		t.Fatalf("codex 99.6%% = %q, want credits 20%%", got)
+	}
+}
+
+func TestCodexCreditsPace(t *testing.T) {
+	// 10 days into a 31-day month, 60% of credits used: about 1.9x pace.
+	reset := now.Add(21 * 24 * time.Hour)
+	st := &State{Days: map[string]*Day{},
+		Codex: CodexQuota{UsedPercent: 100, WindowMinutes: 300, ResetsAt: now.Add(time.Hour).Unix(), SeenAt: now},
+		Spend: CodexSpend{Limit: 1000, Used: 600, Percent: 60, ResetsAt: reset.Unix(), FetchedAt: now}}
+	r := codexReport(st)
+	if got := r.percentText(); !strings.HasPrefix(got, "60%▲") {
+		t.Fatalf("credits bar = %q, want 60%%▲", got)
+	}
+	notes := strings.Join(r.Notes, "\n")
+	if !strings.Contains(notes, "resets ") || !strings.Contains(notes, "× pace") {
+		t.Fatalf("credits note has no pace: %q", notes)
+	}
+	if w := r.waybar().Tooltip; !strings.Contains(w, fgWarn+`">▲ 1.`) {
+		t.Fatalf("credits pace not colored: %q", w)
+	}
+	// On pace: no marker.
+	st.Spend.Used, st.Spend.Percent = 350, 35
+	if r := codexReport(st); strings.Contains(r.percentText(), "▲") || strings.Contains(strings.Join(r.Notes, "\n"), "pace") {
+		t.Fatalf("on-pace credits flagged: %q %q", r.percentText(), r.Notes)
+	}
+	// Stale credits: no pace.
+	st.Spend.Used, st.Spend.Percent, st.Spend.FetchedAt = 600, 60, now.Add(-2*apiStale)
+	if r := codexReport(st); strings.Contains(r.percentText(), "▲") || strings.Contains(strings.Join(r.Notes, "\n"), "pace") {
+		t.Fatalf("stale credits flagged: %q %q", r.percentText(), r.Notes)
+	}
+}
+
+func TestCodexByModel(t *testing.T) {
+	savedHome := home
+	defer func() { home = savedHome }()
+	home = t.TempDir()
+	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.Local)
+	st := &State{Files: map[string]FileState{}, Days: map[string]*Day{}}
+	ts := func(i int) string { return now.Add(time.Duration(i) * time.Second).UTC().Format(time.RFC3339Nano) }
+	ctx := func(i int, model, turn string) string {
+		return `{"timestamp":"` + ts(i) + `","type":"turn_context","payload":{"model":"` + model + `","turn_id":"` + turn + `"}}`
+	}
+	ev := func(i int, in int) string {
+		return fmt.Sprintf(`{"timestamp":"%s","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total":%d},"last_token_usage":{"input_tokens":%d,"output_tokens":0}}}}`, ts(i), i, in)
+	}
+	writeLog(t, filepath.Join(home, ".codex", "sessions", "s.jsonl"),
+		ctx(1, "gpt-6.1-sol-2026-08-01", "t1"), ev(2, 100_000), // $0.20
+		ctx(3, "gpt-6.1-sol", "t2"), ev(4, 50_000), // $0.10, same model
+		ctx(5, "gpt-6.3-astra", "t3"), ev(6, 100_000), // $0.80
+		ctx(7, "codex-auto-review", "t4"), ev(8, 200_000), // unpriced
+	)
+	scanCodex(st, monthStart)
+	d := st.Days[today]
+	if d == nil || len(d.CodexBy) != 3 || !near(d.CodexBy["gpt-6.1-sol"].Cost, 0.3) || d.CodexBy["gpt-6.1-sol"].Tokens != 150_000 {
+		t.Fatalf("codex by model = %+v", d)
+	}
+	var models []string
+	notes := codexReport(st).Notes
+	for i, n := range notes {
+		if n == "Month by model:" {
+			models = notes[i+1:]
+		}
+	}
+	want := []string{"  gpt-6.3-astra $0.80 · 100k", "  gpt-6.1-sol $0.30 · 150k", "  codex-auto-review unpriced · 200k"}
+	if !slices.Equal(models, want) {
+		t.Fatalf("model notes = %q, want %q", models, want)
 	}
 }

@@ -1,6 +1,9 @@
 package main
 
-import "strings"
+import (
+	"strings"
+	"time"
+)
 
 // USD per million tokens. Cache writes cost 1.25x input (5m TTL) or 2x input (1h TTL).
 type price struct {
@@ -105,10 +108,30 @@ type codexUsage struct {
 	Output     int64 `json:"output_tokens"` // includes reasoning tokens
 }
 
+// codexModel drops a dated snapshot suffix: "gpt-6.1-sol-2026-08-01" is "gpt-6.1-sol".
+func codexModel(model string) string {
+	if n := len(model); n > 11 && model[n-11] == '-' && model[n-6] == '-' && model[n-3] == '-' {
+		if _, err := time.Parse("2006-01-02", model[n-10:]); err == nil {
+			return model[:n-11]
+		}
+	}
+	return model
+}
+
+func codexPriceFor(model string) codexPrice {
+	if p, ok := codexPrices[model]; ok {
+		return p
+	}
+	return codexPrices[codexModel(model)]
+}
+
+// codexPriced reports whether burnrate knows the model's API price.
+func codexPriced(model string) bool { return codexPriceFor(model) != codexPrice{} }
+
 // cost is zero for unpriced models such as codex-auto-review.
 // The priority (fast) tier is 2x every rate.
 func (u codexUsage) cost(model string, priority bool) float64 {
-	p := codexPrices[model]
+	p := codexPriceFor(model)
 	if u.Input > 272_000 {
 		p = codexPrice{p.In * 2, p.Cached * 2, p.Write * 2, p.Out * 1.5}
 	}

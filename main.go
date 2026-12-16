@@ -20,6 +20,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -36,14 +37,21 @@ var (
 )
 
 type Day struct {
-	ClaudeCost  float64            `json:"claude_cost"`       // estimate at API list prices, all accounts
-	ClaudeBy    map[string]float64 `json:"claude_by_account"` // the same, per account name
-	CodexTokens int64              `json:"codex_tokens"`
-	CodexCost   float64            `json:"codex_cost"` // estimate at API list prices
+	ClaudeCost  float64             `json:"claude_cost"`       // estimate at API list prices, all accounts
+	ClaudeBy    map[string]float64  `json:"claude_by_account"` // the same, per account name
+	CodexTokens int64               `json:"codex_tokens"`
+	CodexCost   float64             `json:"codex_cost"` // estimate at API list prices
+	CodexBy     map[string]ModelUse `json:"codex_by_model,omitempty"`
 	// OpenCode is recomputed from its database on every run.
 	OpenCodeTokens int64              `json:"opencode_tokens,omitempty"`
 	OpenCodeCost   float64            `json:"opencode_cost,omitempty"`
 	OpenCodeBy     map[string]float64 `json:"opencode_by_provider,omitempty"`
+}
+
+// ModelUse is one model's tokens and estimated cost on one day.
+type ModelUse struct {
+	Tokens int64   `json:"tokens"`
+	Cost   float64 `json:"cost"`
 }
 
 type FileState struct {
@@ -98,14 +106,16 @@ type CodexSpend struct {
 }
 
 // Bump to force a full rescan when the parsed fields change.
-const stateVersion = 9
+const stateVersion = 11
 
 type State struct {
-	Version int                  `json:"version"`
-	Month   string               `json:"month"`
-	Files   map[string]FileState `json:"files"`
-	Seen    map[string]bool      `json:"seen"` // billed Claude messages and Codex events
-	Days    map[string]*Day      `json:"days"`
+	Version  int                  `json:"version"`
+	Month    string               `json:"month"`
+	Accounts []claudeAccount      `json:"claude_accounts,omitempty"`
+	Files    map[string]FileState `json:"files"`
+	Seen     map[string]bool      `json:"seen"`             // billed Codex events
+	Billed   map[string]float64   `json:"billed,omitempty"` // max cost billed per Claude message
+	Days     map[string]*Day      `json:"days"`
 	// Claude quota and the time of your last prompt, per account name.
 	Claude   map[string]ClaudeQuota `json:"claude_quotas"`
 	Prompted map[string]time.Time   `json:"claude_prompted"`
@@ -156,6 +166,9 @@ func main() {
 		fmt.Fprintln(os.Stderr, "lock:", err)
 		os.Exit(1)
 	}
+	now = time.Now()
+	today = now.Format("2006-01-02")
+	month = now.Format("2006-01")
 
 	st := loadState()
 	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.Local)
@@ -235,7 +248,8 @@ func main() {
 
 	if *jsonOut {
 		out, _ := json.MarshalIndent(map[string]any{
-			"days": st.Days, "claude": st.Claude, "claude_prompted": st.Prompted, "codex": st.Codex, "codex_spend": st.Spend, "agy": st.Agy,
+			"days": st.Days, "claude": st.Claude, "claude_prompted": st.Prompted,
+			"codex": st.Codex, "codex_spend": st.Spend, "opencode_budget": st.Budget, "agy": st.Agy,
 		}, "", "  ")
 		fmt.Println(string(out))
 	}
@@ -292,6 +306,7 @@ func claudeAccounts() []claudeAccount {
 		if rest, ok := strings.CutPrefix(a.Dir, "~/"); ok {
 			a.Dir = filepath.Join(home, rest)
 		}
+		a.Dir = filepath.Clean(a.Dir)
 		if a.Name == "" {
 			a.Name = accountName(a.Dir)
 		}
@@ -347,12 +362,19 @@ func claudeDirs() []string {
 	}
 	entries, _ := os.ReadDir(home)
 	for _, e := range entries {
-		if d := filepath.Join(home, e.Name()); e.IsDir() && isConfig(d) {
+		d := filepath.Join(home, e.Name())
+		if info, err := os.Stat(d); err == nil && info.IsDir() && isConfig(d) {
 			dirs = append(dirs, d)
 		}
 	}
-	if d := os.Getenv("CLAUDE_CONFIG_DIR"); d != "" && !slices.Contains(dirs, d) && isConfig(d) {
-		dirs = append(dirs, d)
+	if d := os.Getenv("CLAUDE_CONFIG_DIR"); d != "" {
+		if rest, ok := strings.CutPrefix(d, "~/"); ok {
+			d = filepath.Join(home, rest)
+		}
+		d = filepath.Clean(d)
+		if !slices.Contains(dirs, d) && isConfig(d) {
+			dirs = append(dirs, d)
+		}
 	}
 	return dirs
 }
@@ -384,19 +406,30 @@ func loadState() *State {
 	if b, err := os.ReadFile(filepath.Join(cacheDir, "state.json")); err == nil {
 		_ = json.Unmarshal(b, st)
 	}
-	if st.Month != month || st.Version != stateVersion {
-		// New month: drop per-file progress and dedup keys, keep quota caches.
+	accounts := claudeAccounts()
+	accountsChanged := !slices.Equal(st.Accounts, accounts)
+	if st.Month != month || st.Version != stateVersion || accountsChanged {
+		// New month, schema bump, or changed Claude accounts: drop per-file progress
+		// and dedup keys, keep quota caches.
 		st.Version = stateVersion
 		st.Month = month
+		st.Accounts = accounts
 		st.Files = map[string]FileState{}
 		st.Seen = map[string]bool{}
+		st.Billed = map[string]float64{}
 		st.Days = map[string]*Day{}
+		if accountsChanged {
+			st.Prompted = map[string]time.Time{}
+		}
 	}
 	if st.Files == nil {
 		st.Files = map[string]FileState{}
 	}
 	if st.Seen == nil {
 		st.Seen = map[string]bool{}
+	}
+	if st.Billed == nil {
+		st.Billed = map[string]float64{}
 	}
 	if st.Days == nil {
 		st.Days = map[string]*Day{}
@@ -473,15 +506,20 @@ func readNew(st *State, path string, fn func(line []byte, fs *FileState)) {
 }
 
 // walkJSONL calls fn for each .jsonl file under root modified since `since`,
-// and returns the newest modification time.
+// and returns the newest modification time across all .jsonl files under root.
 func walkJSONL(root string, since time.Time, fn func(path string)) (newest time.Time) {
+	if resolved, err := filepath.EvalSymlinks(root); err == nil {
+		root = resolved
+	}
 	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".jsonl") {
 			return nil
 		}
-		if info, err := d.Info(); err == nil && !info.ModTime().Before(since) {
+		if info, err := d.Info(); err == nil {
 			newest = later(newest, info.ModTime())
-			fn(path)
+			if !info.ModTime().Before(since) {
+				fn(path)
+			}
 		}
 		return nil
 	})
@@ -531,6 +569,12 @@ func (l claudeLine) isPrompt() bool {
 }
 
 func scanClaude(st *State, monthStart time.Time) {
+	if st.Billed == nil {
+		st.Billed = map[string]float64{}
+	}
+	if st.Prompted == nil {
+		st.Prompted = map[string]time.Time{}
+	}
 	reply, prompt := []byte(`"type":"assistant"`), []byte(`"type":"user"`)
 	for _, a := range claudeAccounts() {
 		st.used("claude", walkJSONL(filepath.Join(a.Dir, "projects"), monthStart, func(path string) {
@@ -552,19 +596,24 @@ func scanClaude(st *State, monthStart time.Time) {
 				if l.Type != "assistant" || l.Message.Usage == nil {
 					return
 				}
-				// Streamed replies and resumed sessions repeat the same message.
+				// Streamed replies emit one line per block with growing output_tokens;
+				// resumed sessions repeat lines. Bill only the positive delta per message.
 				key := l.Message.ID + ":" + l.RequestID
-				if st.Seen[key] {
+				if l.Message.ID == "" && l.RequestID == "" {
+					key = "ts:" + l.Timestamp.UTC().Format(time.RFC3339Nano)
+				}
+				cost := l.Message.Usage.cost(l.Message.Model)
+				delta := cost - st.Billed[key]
+				if delta <= 0 {
 					return
 				}
-				st.Seen[key] = true
+				st.Billed[key] = cost
 				d := st.day(l.Timestamp)
-				cost := l.Message.Usage.cost(l.Message.Model)
-				d.ClaudeCost += cost
+				d.ClaudeCost += delta
 				if d.ClaudeBy == nil {
 					d.ClaudeBy = map[string]float64{}
 				}
-				d.ClaudeBy[a.Name] += cost
+				d.ClaudeBy[a.Name] += delta
 			})
 		}))
 	}
@@ -592,91 +641,154 @@ type codexLine struct {
 }
 
 func scanCodex(st *State, monthStart time.Time) {
+	if st.Seen == nil {
+		st.Seen = map[string]bool{}
+	}
 	markers := [][]byte{[]byte(`"token_count"`), []byte(`"turn_context"`), []byte(`"thread_settings_applied"`)}
 	root := filepath.Join(home, ".codex", "sessions")
-	// Sessions live in YYYY/MM/DD. Only this and last month can hold new lines.
-	for _, m := range []time.Time{monthStart.AddDate(0, -1, 0), monthStart} {
-		st.used("codex", walkJSONL(filepath.Join(root, m.Format("2006/01")), monthStart, func(path string) {
-			readNew(st, path, func(line []byte, fstate *FileState) {
-				if !slices.ContainsFunc(markers, func(m []byte) bool { return bytes.Contains(line, m) }) {
-					return
+	st.used("codex", walkJSONL(root, monthStart, func(path string) {
+		readNew(st, path, func(line []byte, fstate *FileState) {
+			if !slices.ContainsFunc(markers, func(m []byte) bool { return bytes.Contains(line, m) }) {
+				return
+			}
+			var l codexLine
+			if json.Unmarshal(line, &l) != nil {
+				return
+			}
+			switch {
+			case l.Type == "turn_context":
+				fstate.Model, fstate.Turn = l.Payload.Model, l.Payload.TurnID
+				return
+			case l.Payload.ThreadSettings != nil:
+				fstate.Priority = l.Payload.ThreadSettings.ServiceTier == "priority"
+				return
+			case l.Payload.Type != "token_count":
+				return
+			}
+			if rl := l.Payload.RateLimits; rl != nil && rl.Primary != nil && l.Timestamp.After(st.Codex.SeenAt) {
+				st.Codex = CodexQuota{
+					UsedPercent:   rl.Primary.UsedPercent,
+					WindowMinutes: rl.Primary.WindowMinutes,
+					ResetsAt:      rl.Primary.ResetsAt,
+					Secondary:     rl.Secondary,
+					SeenAt:        l.Timestamp,
 				}
-				var l codexLine
-				if json.Unmarshal(line, &l) != nil {
-					return
-				}
-				switch {
-				case l.Type == "turn_context":
-					fstate.Model, fstate.Turn = l.Payload.Model, l.Payload.TurnID
-					return
-				case l.Payload.ThreadSettings != nil:
-					fstate.Priority = l.Payload.ThreadSettings.ServiceTier == "priority"
-					return
-				case l.Payload.Type != "token_count":
-					return
-				}
-				if rl := l.Payload.RateLimits; rl != nil && rl.Primary != nil && l.Timestamp.After(st.Codex.SeenAt) {
-					st.Codex = CodexQuota{
-						UsedPercent:   rl.Primary.UsedPercent,
-						WindowMinutes: rl.Primary.WindowMinutes,
-						ResetsAt:      rl.Primary.ResetsAt,
-						Secondary:     rl.Secondary,
-						SeenAt:        l.Timestamp,
-					}
-				}
-				info := l.Payload.Info
-				// Zero-token events report context size, not a request.
-				if info == nil || info.Last.Input+info.Last.Output == 0 || l.Timestamp.Before(monthStart) {
-					return
-				}
-				// Repeats and forked sessions re-emit an event with the same turn and running total.
-				key := "codex:" + fstate.Turn + ":" + string(info.Total)
-				if len(info.Total) == 0 {
-					key = "codex:" + l.Timestamp.String()
-				}
-				if st.Seen[key] {
-					return
-				}
-				st.Seen[key] = true
-				d := st.day(l.Timestamp)
-				d.CodexTokens += info.Last.Input + info.Last.Output
-				d.CodexCost += info.Last.cost(fstate.Model, fstate.Priority)
-			})
-		}))
-	}
+			}
+			info := l.Payload.Info
+			// Zero-token events report context size, not a request.
+			if info == nil || info.Last.Input+info.Last.Output == 0 || l.Timestamp.Before(monthStart) {
+				return
+			}
+			// Repeats and forked sessions re-emit an event with the same turn and running total.
+			total := bytes.TrimSpace(info.Total)
+			key := "codex:" + fstate.Turn + ":" + string(total)
+			if len(total) == 0 || bytes.Equal(total, []byte("null")) {
+				key = "codex:" + l.Timestamp.UTC().Format(time.RFC3339Nano)
+			}
+			if st.Seen[key] {
+				return
+			}
+			st.Seen[key] = true
+			d := st.day(l.Timestamp)
+			tokens, cost := info.Last.Input+info.Last.Output, info.Last.cost(fstate.Model, fstate.Priority)
+			d.CodexTokens += tokens
+			d.CodexCost += cost
+			model := codexModel(fstate.Model)
+			if model == "" {
+				model = "unknown"
+			}
+			if d.CodexBy == nil {
+				d.CodexBy = map[string]ModelUse{}
+			}
+			m := d.CodexBy[model]
+			m.Tokens += tokens
+			m.Cost += cost
+			d.CodexBy[model] = m
+		})
+	}))
 }
 
-// fetchQuotas calls each usage API at most once per apiInterval. A failed call,
-// such as with an expired token, waits the full interval too.
+// fetchQuotas calls each usage API at most once per apiInterval, concurrently.
+// A failed call, such as with an expired token, waits the full interval too.
 func fetchQuotas(st *State) {
-	for _, a := range claudeAccounts() {
-		q := st.Claude[a.Name]
-		if !enabled("claude") || !exists(a.Dir) || time.Since(q.TriedAt) < apiInterval {
-			continue
-		}
-		if err := fetchClaudeAPI(a.Dir, &q); err != nil {
-			fmt.Fprintf(os.Stderr, "claude usage api (%s): %v\n", a.Name, err)
-		}
-		q.TriedAt = now
-		st.Claude[a.Name] = q
+	type task struct {
+		run   func()
+		apply func()
 	}
-	if enabled("codex") && codexInstalled() && time.Since(st.Spend.TriedAt) >= apiInterval {
-		if err := fetchCodexAPI(&st.Spend); err != nil {
-			fmt.Fprintln(os.Stderr, "codex usage api:", err)
+	var tasks []task
+	if enabled("claude") {
+		for _, a := range claudeAccounts() {
+			q := st.Claude[a.Name]
+			if !exists(a.Dir) || now.Sub(q.TriedAt) < apiInterval {
+				continue
+			}
+			a, q := a, q
+			var err error
+			tasks = append(tasks, task{
+				run: func() { err = fetchClaudeAPI(a.Dir, &q) },
+				apply: func() {
+					if err != nil {
+						fmt.Fprintf(os.Stderr, "claude usage api (%s): %v\n", a.Name, err)
+					}
+					q.TriedAt = now
+					st.Claude[a.Name] = q
+				},
+			})
 		}
-		st.Spend.TriedAt = now
 	}
-	if st.OpenCode && time.Since(st.Budget.TriedAt) >= apiInterval {
-		if err := fetchOpenCodeBudget(&st.Budget); err != nil {
-			fmt.Fprintln(os.Stderr, "opencode usage api:", err)
-		}
-		st.Budget.TriedAt = now
+	if enabled("codex") && codexInstalled() && now.Sub(st.Spend.TriedAt) >= apiInterval {
+		q := st.Spend
+		var err error
+		tasks = append(tasks, task{
+			run: func() { err = fetchCodexAPI(&q) },
+			apply: func() {
+				if err != nil {
+					fmt.Fprintln(os.Stderr, "codex usage api:", err)
+				}
+				q.TriedAt = now
+				st.Spend = q
+			},
+		})
 	}
-	if enabled("agy") && agyInstalled() && time.Since(st.Agy.TriedAt) >= apiInterval {
-		if err := fetchAgyQuota(&st.Agy); err != nil {
-			fmt.Fprintln(os.Stderr, "agy usage api:", err)
-		}
-		st.Agy.TriedAt = now
+	if st.OpenCode && now.Sub(st.Budget.TriedAt) >= apiInterval {
+		q := st.Budget
+		var err error
+		tasks = append(tasks, task{
+			run: func() { err = fetchOpenCodeBudget(&q) },
+			apply: func() {
+				if err != nil {
+					fmt.Fprintln(os.Stderr, "opencode usage api:", err)
+				}
+				q.TriedAt = now
+				st.Budget = q
+			},
+		})
+	}
+	if enabled("agy") && agyInstalled() && now.Sub(st.Agy.TriedAt) >= apiInterval {
+		q := st.Agy
+		var err error
+		tasks = append(tasks, task{
+			run: func() { err = fetchAgyQuota(&q) },
+			apply: func() {
+				if err != nil {
+					fmt.Fprintln(os.Stderr, "agy usage api:", err)
+				}
+				q.TriedAt = now
+				st.Agy = q
+			},
+		})
+	}
+	var wg sync.WaitGroup
+	for _, t := range tasks {
+		wg.Add(1)
+		go func(fn func()) {
+			defer wg.Done()
+			fn()
+		}(t.run)
+	}
+	wg.Wait()
+	for _, t := range tasks {
+		t.apply()
 	}
 }
 

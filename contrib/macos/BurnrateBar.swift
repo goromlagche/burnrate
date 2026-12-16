@@ -12,6 +12,8 @@ struct Item: Decodable {
 
 final class BurnrateBar: NSObject, NSApplicationDelegate {
     let burnrate = CommandLine.arguments.dropFirst().first ?? NSHomeDirectory() + "/.local/bin/burnrate"
+    let queue = DispatchQueue(label: "burnrate.refresh")
+    var refreshing = false
     var statusItems: [NSStatusItem] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -20,18 +22,29 @@ final class BurnrateBar: NSObject, NSApplicationDelegate {
     }
 
     @objc func refresh() {
+        guard !refreshing else { return }
+        refreshing = true
         let path = burnrate
-        DispatchQueue.global().async {
+        queue.async {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: path)
             process.arguments = ["--menubar"]
             let pipe = Pipe()
             process.standardOutput = pipe
-            guard (try? process.run()) != nil else { return }
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            process.waitUntilExit()
-            guard let items = try? JSONDecoder().decode([Item].self, from: data) else { return }
-            DispatchQueue.main.async { self.show(items) }
+            var items: [Item]?
+            if (try? process.run()) != nil {
+                let data = pipe.fileHandleForReading.readDataToEndOfFile()
+                process.waitUntilExit()
+                if process.terminationStatus == 0 {
+                    items = try? JSONDecoder().decode([Item].self, from: data)
+                }
+            }
+            DispatchQueue.main.async {
+                self.refreshing = false
+                if let items = items {
+                    self.show(items)
+                }
+            }
         }
     }
 

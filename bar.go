@@ -1,8 +1,11 @@
 package main
 
 import (
+	"cmp"
 	_ "embed"
 	"fmt"
+	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -55,6 +58,7 @@ type report struct {
 	PNG     []byte // template icon for the macOS menu bar
 	Today   float64
 	NoCost  bool       // quota only: no cost on the bar
+	Tag     string     // active account tag when Quotas is empty in multi-account mode
 	Quotas  []quota    // one, or none without quota data
 	Rows    [][]string // optional header, recent days, then the month total
 	Notes   []string   // "" separates groups
@@ -81,16 +85,31 @@ func todayUsage(st *State) *Day {
 	return &Day{}
 }
 
-// recentDays returns up to n days ending today, oldest first.
-func recentDays(st *State, n int) []string {
+// recentDays returns up to n days ending today matching keep (or all present
+// days when keep is nil), oldest first.
+func recentDays(st *State, n int, keep func(*Day) bool) []string {
 	var days []string
 	for i := n - 1; i >= 0; i-- {
 		k := now.AddDate(0, 0, -i).Format("2006-01-02")
-		if _, ok := st.Days[k]; ok {
+		if d, ok := st.Days[k]; ok && (keep == nil || keep(d)) {
 			days = append(days, k)
 		}
 	}
 	return days
+}
+
+func unixTime(sec int64) time.Time {
+	if sec <= 0 {
+		return time.Time{}
+	}
+	return time.Unix(sec, 0)
+}
+
+func unixMilliTime(ms int64) time.Time {
+	if ms <= 0 {
+		return time.Time{}
+	}
+	return time.UnixMilli(ms)
 }
 
 // claudeReport shows one account on the bar: the one you last typed a prompt
@@ -129,7 +148,7 @@ func claudeReport(st *State) report {
 		}
 		r.Rows = append(r.Rows, append(header, "total"))
 	}
-	for _, k := range recentDays(st, 7) {
+	for _, k := range recentDays(st, 7, func(d *Day) bool { return d.ClaudeCost > 0 || len(d.ClaudeBy) > 0 }) {
 		d := st.Days[k]
 		r.Rows = append(r.Rows, append([]string{k[5:]}, cells(d.ClaudeBy, d.ClaudeCost)...))
 	}
@@ -145,10 +164,20 @@ func claudeReport(st *State) report {
 	for _, a := range accounts {
 		c, ok := st.Claude[a.Name]
 		if !ok || c.FetchedAt.IsZero() {
+			if multi && a == active {
+				if len(r.Notes) > 0 {
+					r.Notes = append(r.Notes, "")
+				}
+				r.Notes = append(r.Notes, "● "+a.Name)
+				if !c.TriedAt.IsZero() {
+					r.Notes = append(r.Notes, "Quota unavailable")
+				}
+			}
 			continue
 		}
+		stale := now.Sub(c.FetchedAt) > apiStale
 		if a == active {
-			q := quota{Stale: time.Since(c.FetchedAt) > apiStale}
+			q := quota{Stale: stale}
 			q.Percent, q.ResetsAt, q.Window = c.pool()
 			if multi {
 				q.Tag = tag(a.Name, accounts)
@@ -170,12 +199,19 @@ func claudeReport(st *State) report {
 			r.Notes = append(r.Notes, title)
 		}
 		for _, l := range c.Limits {
-			r.Notes = append(r.Notes, limitNote(l.Name, l.Percent, l.ResetsAt, l.window()))
+			win := l.window()
+			if stale {
+				win = 0
+			}
+			r.Notes = append(r.Notes, limitNote(l.Name, l.Percent, l.ResetsAt, win))
 		}
 		if c.Limit > 0 {
 			r.Notes = append(r.Notes, creditsNote+fmt.Sprintf("%s / %s used", usd(c.Used), usd(c.Limit)))
 		}
 		r.Notes = append(r.Notes, "Updated "+c.FetchedAt.Local().Format("15:04"))
+	}
+	if multi && len(r.Quotas) == 0 {
+		r.Tag = tag(active.Name, accounts)
 	}
 	return r
 }
@@ -197,10 +233,13 @@ func tag(name string, accounts []claudeAccount) string {
 }
 
 func (l PlanLimit) window() time.Duration {
-	if l.Kind == "session" {
+	switch {
+	case l.Kind == "session":
 		return sessionWindow
+	case strings.HasPrefix(l.Kind, "weekly"), l.Kind == "" && strings.HasPrefix(l.Name, "Weekly"):
+		return weeklyWindow
 	}
-	return weeklyWindow
+	return 0
 }
 
 // pool is the percent of what you spend from now, its reset time, and its window:
@@ -211,6 +250,7 @@ func (l PlanLimit) window() time.Duration {
 //	otherwise                   → the 5-hour session limit (or weekly if none)
 func (c ClaudeQuota) pool() (percent float64, resetsAt time.Time, win time.Duration) {
 	var (
+		blocked      bool
 		blockedUntil time.Time
 		hasSession   bool
 		sessPct      float64
@@ -218,28 +258,35 @@ func (c ClaudeQuota) pool() (percent float64, resetsAt time.Time, win time.Durat
 		hasWeekly    bool
 		weekPct      float64
 		weekReset    time.Time
+		weekWin      time.Duration
 	)
 	for _, l := range c.Limits {
 		p := current(l.Percent, l.ResetsAt)
-		if p >= 100 && l.ResetsAt.After(blockedUntil) {
-			blockedUntil = l.ResetsAt
+		// Round like the shown "100%", so a limit that reads full is treated as full.
+		if math.Round(p) >= 100 {
+			blocked = true
+			if l.ResetsAt.After(blockedUntil) {
+				blockedUntil = l.ResetsAt
+			}
 		}
 		if l.Kind == "session" {
 			hasSession, sessPct, sessReset = true, p, l.ResetsAt
 		} else if !hasWeekly || p > weekPct {
-			hasWeekly, weekPct, weekReset = true, p, l.ResetsAt
+			hasWeekly, weekPct, weekReset, weekWin = true, p, l.ResetsAt, l.window()
 		}
 	}
 	switch {
-	case !blockedUntil.IsZero() && c.Limit > 0:
+	case blocked && c.Limit > 0:
 		// The credits API gives no reset time.
 		return c.Percent, time.Time{}, 0
-	case !blockedUntil.IsZero():
+	case blocked:
 		return 100, blockedUntil, 0
-	case hasWeekly && (!hasSession || (weekPct >= 85 && weekPct > sessPct)):
-		return weekPct, weekReset, weeklyWindow
+	case hasWeekly && (!hasSession || (math.Round(weekPct) >= 85 && weekPct > sessPct)):
+		return weekPct, weekReset, weekWin
 	case hasSession:
 		return sessPct, sessReset, sessionWindow
+	case c.Limit > 0:
+		return c.Percent, time.Time{}, 0
 	}
 	return 0, time.Time{}, 0
 }
@@ -259,10 +306,17 @@ func current(percent float64, resetsAt time.Time) float64 {
 // paceStatus reports the burn pace ratio ("2.1×") and severity ("warn" or "crit")
 // when usage is running meaningfully ahead of elapsed time in the window.
 func paceStatus(percent float64, resetsAt time.Time, win time.Duration) (float64, string) {
-	if win <= 0 || resetsAt.IsZero() || now.After(resetsAt) || percent < 20 || percent >= 100 {
+	if win <= 0 || resetsAt.IsZero() || now.After(resetsAt) || percent < 20 || math.Round(percent) >= 100 {
 		return 0, ""
 	}
-	elapsedPct := float64(win-resetsAt.Sub(now)) / float64(win) * 100
+	rem := resetsAt.Sub(now)
+	// Allow small clock skew / server boundary rounding (and DST on weekly windows),
+	// but reject mismatched windows rather than clamping negative elapsed time to 5%.
+	skew := max(30*time.Minute, win/50)
+	if rem > win+skew {
+		return 0, ""
+	}
+	elapsedPct := float64(win-rem) / float64(win) * 100
 	if elapsedPct < 5 {
 		if percent < 35 {
 			return 0, ""
@@ -276,7 +330,8 @@ func paceStatus(percent float64, resetsAt time.Time, win time.Duration) (float64
 	if ratio > 9.9 {
 		ratio = 9.9
 	}
-	if ratio >= 2.0 {
+	// Match the 1-decimal value shown in tooltips ("2.0×") so bar and tooltip agree.
+	if math.Round(ratio*10)/10 >= 2.0 {
 		return ratio, "crit"
 	}
 	return ratio, "warn"
@@ -301,7 +356,7 @@ func limitNote(name string, percent float64, resetsAt time.Time, win time.Durati
 
 func codexReport(st *State) report {
 	r := report{Name: "Codex", Glyph: "", PNG: pngCodex, Today: todayUsage(st).CodexCost}
-	for _, k := range recentDays(st, 7) {
+	for _, k := range recentDays(st, 7, func(d *Day) bool { return d.CodexTokens > 0 || d.CodexCost > 0 }) {
 		d := st.Days[k]
 		r.Rows = append(r.Rows, []string{k[5:], usd(d.CodexCost), humanTokens(d.CodexTokens)})
 	}
@@ -313,7 +368,10 @@ func codexReport(st *State) report {
 	// The bar shows the 5h session limit (promoting weekly when critical >= 85%),
 	// or the monthly credits once a limit is used up. Rate limits come from the
 	// session logs, so only the credits go stale.
-	var blockedUntil time.Time
+	var (
+		blocked      bool
+		blockedUntil time.Time
+	)
 	if x := st.Codex; !x.SeenAt.IsZero() {
 		wins := []CodexWindow{{UsedPercent: x.UsedPercent, WindowMinutes: x.WindowMinutes, ResetsAt: x.ResetsAt}}
 		if x.Secondary != nil {
@@ -329,12 +387,15 @@ func codexReport(st *State) report {
 			weekQ      quota
 		)
 		for _, w := range wins {
-			resetsAt := time.Unix(w.ResetsAt, 0)
+			resetsAt := unixTime(w.ResetsAt)
 			winDur := time.Duration(w.WindowMinutes) * time.Minute
 			p := current(w.UsedPercent, resetsAt)
 			r.Notes = append(r.Notes, limitNote(window(w.WindowMinutes), w.UsedPercent, resetsAt, winDur))
-			if p >= 100 && resetsAt.After(blockedUntil) {
-				blockedUntil = resetsAt
+			if math.Round(p) >= 100 {
+				blocked = true
+				if resetsAt.After(blockedUntil) {
+					blockedUntil = resetsAt
+				}
 			}
 			q := quota{Percent: p, ResetsAt: resetsAt, Window: winDur}
 			if w.WindowMinutes > 24*60 {
@@ -346,35 +407,101 @@ func codexReport(st *State) report {
 			}
 		}
 		switch {
-		case !blockedUntil.IsZero():
+		case blocked:
 			r.Quotas = []quota{{Percent: 100, ResetsAt: blockedUntil}}
-		case hasWeekly && (!hasSession || (weekQ.Percent >= 85 && weekQ.Percent > sessQ.Percent)):
+		case hasWeekly && (!hasSession || (math.Round(weekQ.Percent) >= 85 && weekQ.Percent > sessQ.Percent)):
 			r.Quotas = []quota{weekQ}
 		case hasSession:
 			r.Quotas = []quota{sessQ}
 		}
 	}
 	if s := st.Spend; s.Limit > 0 {
-		if len(r.Quotas) == 0 || !blockedUntil.IsZero() {
-			r.Quotas = []quota{{Percent: s.Percent, ResetsAt: time.Unix(s.ResetsAt, 0), Stale: time.Since(s.FetchedAt) > apiStale}}
+		resetsAt := unixTime(s.ResetsAt)
+		used, pct := s.Used, current(s.Percent, resetsAt)
+		if !resetsAt.IsZero() && now.After(resetsAt) {
+			used = 0
 		}
-		line := creditsNote + fmt.Sprintf("%.0f / %.0f used", s.Used, s.Limit)
+		// Credits reset monthly, so pace them over the month that ends at the reset.
+		var win time.Duration
+		if !resetsAt.IsZero() {
+			win = resetsAt.Sub(resetsAt.AddDate(0, -1, 0))
+		}
+		stale := now.Sub(s.FetchedAt) > apiStale
+		if len(r.Quotas) == 0 || blocked {
+			r.Quotas = []quota{{Percent: pct, ResetsAt: resetsAt, Window: win, Stale: stale}}
+		}
+		line := creditsNote + fmt.Sprintf("%.0f / %.0f used", used, s.Limit)
 		if rate := cfg.CodexCreditUSD; rate > 0 {
-			line += fmt.Sprintf(" ≈ %s / %s", usd(s.Used*rate), usd(s.Limit*rate))
+			line += fmt.Sprintf(" ≈ %s / %s", usd(used*rate), usd(s.Limit*rate))
 		}
-		r.Notes = append(r.Notes, line+", resets "+time.Unix(s.ResetsAt, 0).Local().Format("02 Jan"))
+		if !resetsAt.IsZero() {
+			if now.After(resetsAt) {
+				line += ", reset " + resetsAt.Local().Format("02 Jan")
+			} else {
+				line += ", resets " + resetsAt.Local().Format("02 Jan")
+			}
+		}
+		if ratio, pl := paceStatus(pct, resetsAt, win); pl != "" && !stale {
+			line += fmt.Sprintf(", ▲ %.1f× pace", ratio)
+		}
+		r.Notes = append(r.Notes, line)
+		if !s.FetchedAt.IsZero() {
+			r.Notes = append(r.Notes, "Updated "+s.FetchedAt.Local().Format("15:04"))
+		}
 	}
+	r.Notes = append(r.Notes, codexModelNotes(st)...)
 	return r
 }
 
+// codexModelNotes lists this month's Codex use per model, priciest first.
+// A model burnrate has no price for shows its tokens and "unpriced", not $0.
+func codexModelNotes(st *State) []string {
+	by := map[string]ModelUse{}
+	for _, d := range st.Days {
+		for m, u := range d.CodexBy {
+			t := by[m]
+			t.Tokens += u.Tokens
+			t.Cost += u.Cost
+			by[m] = t
+		}
+	}
+	if len(by) == 0 {
+		return nil
+	}
+	models := make([]string, 0, len(by))
+	for m := range by {
+		models = append(models, m)
+	}
+	slices.SortFunc(models, func(a, b string) int {
+		if c := cmp.Compare(by[b].Cost, by[a].Cost); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(by[b].Tokens, by[a].Tokens); c != 0 {
+			return c
+		}
+		return strings.Compare(a, b)
+	})
+	notes := []string{"", "Month by model:"}
+	for _, m := range models {
+		cost := usd(by[m].Cost)
+		if !codexPriced(m) {
+			cost = "unpriced"
+		}
+		notes = append(notes, fmt.Sprintf("  %s %s · %s", m, cost, humanTokens(by[m].Tokens)))
+	}
+	return notes
+}
+
 // level buckets quota use: ok below 60%, warn below 85%, crit above.
+// Rounds like %.0f%% so bar and tooltip colors always match the shown integer.
 func (q quota) level() string {
+	p := math.Round(q.Percent)
 	switch {
 	case q.Stale:
 		return "stale"
-	case q.Percent >= 85:
+	case p >= 85:
 		return "crit"
-	case q.Percent >= 60:
+	case p >= 60:
 		return "warn"
 	}
 	return "ok"
@@ -456,6 +583,8 @@ func (r report) text() string {
 	}
 	if len(r.Quotas) > 0 {
 		s += " " + r.percentText()
+	} else if r.Tag != "" {
+		s += " " + r.Tag
 	}
 	return s
 }
@@ -475,14 +604,17 @@ func (r report) pango() string {
 		out += usd(r.Today)
 		sep = "  "
 	}
+	if len(r.Quotas) == 0 && r.Tag != "" {
+		out += sep + dim(pangoEscape(r.Tag))
+	}
 	for _, q := range r.Quotas {
 		color := colors[q.level()]
 		if _, pl := q.pace(); pl == "" {
-			out += fmt.Sprintf(`%s<span foreground="%s">%s</span>`, sep, color, q.text())
+			out += fmt.Sprintf(`%s<span foreground="%s">%s</span>`, sep, color, pangoEscape(q.text()))
 		} else {
 			prefix := ""
 			if q.Tag != "" {
-				prefix = q.Tag + " "
+				prefix = pangoEscape(q.Tag) + " "
 			}
 			tail := ""
 			if left := timeLeft(q.ResetsAt); left != "" {
@@ -571,8 +703,8 @@ func styleAccount(n, accent string) string {
 	active := strings.HasPrefix(n, "● ")
 	rest := strings.TrimPrefix(strings.TrimPrefix(n, "● "), "○ ")
 	name, plan := rest, ""
-	if before, after, ok := strings.Cut(rest, " ("); ok && strings.HasSuffix(after, ")") {
-		name, plan = before, strings.TrimSuffix(after, ")")
+	if i := strings.LastIndex(rest, " ("); i >= 0 && strings.HasSuffix(rest, ")") {
+		name, plan = rest[:i], rest[i+2:len(rest)-1]
 	}
 	var out string
 	if active {
@@ -615,13 +747,7 @@ func styleNote(n string, labelWidth int, accent string) string {
 			out += fmt.Sprintf(`  <span size="small" foreground="%s">%s</span>`, fgDim, pangoEscape(tail))
 		}
 		if paceText != "" {
-			paceColor := fgWarn
-			if numStr, _, ok := strings.Cut(strings.TrimPrefix(paceText, "▲ "), "×"); ok {
-				if v, err := strconv.ParseFloat(numStr, 64); err == nil && v >= 2.0 {
-					paceColor = fgBad
-				}
-			}
-			out += fmt.Sprintf(`  <span size="small" foreground="%s">%s</span>`, paceColor, pangoEscape(paceText))
+			out += fmt.Sprintf(`  <span size="small" foreground="%s">%s</span>`, paceColor(paceText), pangoEscape(paceText))
 		}
 		return out
 	}
@@ -630,10 +756,24 @@ func styleNote(n string, labelWidth int, accent string) string {
 		return styleAccount(n, accent)
 	case strings.HasPrefix(n, "Updated "):
 		return fmt.Sprintf(`<span size="small" foreground="%s">%s</span>`, fgDim, pangoEscape(n))
-	case n == "Month by provider:":
+	case n == "Month by provider:", n == "Month by model:":
 		return fmt.Sprintf(`<span size="small" foreground="%s">%s</span>`, fgDim, pangoEscape(n))
 	}
+	// Other lines with a pace, such as the monthly credits, color it as limits do.
+	if before, after, ok := strings.Cut(n, ", ▲ "); ok {
+		return pangoEscape(before) + fmt.Sprintf(`  <span size="small" foreground="%s">%s</span>`, paceColor("▲ "+after), pangoEscape("▲ "+after))
+	}
 	return pangoEscape(n)
+}
+
+// paceColor is red at 2.0× pace or faster, amber below.
+func paceColor(paceText string) string {
+	if numStr, _, ok := strings.Cut(strings.TrimPrefix(paceText, "▲ "), "×"); ok {
+		if v, err := strconv.ParseFloat(numStr, 64); err == nil && v >= 2.0 {
+			return fgBad
+		}
+	}
+	return fgWarn
 }
 
 func (r report) waybar() waybarBlock {
@@ -731,8 +871,10 @@ type menubarItem struct {
 	Name  string     `json:"name"`
 	Glyph string     `json:"glyph,omitempty"` // Nerd Font icon
 	Cost  string     `json:"cost,omitempty"`  // "$12.40"; empty for quota-only tools
+	Tag   string     `json:"tag,omitempty"`   // active account tag when Quota is empty
 	Quota string     `json:"quota,omitempty"` // "78% 4d"
 	Level string     `json:"level"`           // ok, stale, warn, crit
+	Pace  string     `json:"pace,omitempty"`  // warn, crit
 	Basis string     `json:"basis"`
 	Rows  [][]string `json:"rows,omitempty"`  // header (first cell ""), days, then "month"
 	Notes []string   `json:"notes,omitempty"` // limits, accounts, "Updated …"; "" separates groups
@@ -745,10 +887,18 @@ func (r report) menubar() menubarItem {
 	}
 	if len(r.Quotas) > 0 {
 		parts = append(parts, r.percentText())
+	} else if r.Tag != "" {
+		parts = append(parts, r.Tag)
+	}
+	pace := ""
+	for _, q := range r.Quotas {
+		if _, pl := q.pace(); pl == "crit" || (pl == "warn" && pace == "") {
+			pace = pl
+		}
 	}
 	m := menubarItem{Title: strings.Join(parts, "  "), Icon: r.PNG, Tint: r.Tint,
-		Name: r.Name, Glyph: r.Glyph, Quota: r.percentText(), Level: r.level(),
-		Basis: r.basis(), Rows: r.Rows, Notes: r.Notes}
+		Name: r.Name, Glyph: r.Glyph, Tag: r.Tag, Quota: r.percentText(), Level: r.level(),
+		Pace: pace, Basis: r.basis(), Rows: r.Rows, Notes: r.Notes}
 	if !r.NoCost {
 		m.Cost = usd(r.Today)
 	}

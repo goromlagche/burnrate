@@ -3,5 +3,5 @@ Description=Write Claude Code, Codex, OpenCode and agy usage for the status bar
 
 [Service]
 Type=oneshot
-ExecStart=@BIN@
+ExecStart="@BIN@"
 Nice=10

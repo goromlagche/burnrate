@@ -2,29 +2,33 @@
 // Optional pill and tooltip styling: contrib/waybar/style.css.
 {
   "custom/claude": {
-    "exec": "cat ~/.cache/burnrate/claude.json",
+    "exec": "cat ~/.cache/burnrate/claude.json 2>/dev/null",
     "return-type": "json",
     "interval": 10,
-    "on-click": "systemctl --user start burnrate.service"
+    "signal": 8,
+    "on-click": "systemctl --user start burnrate.service && pkill -RTMIN+8 waybar"
   },
   "custom/codex": {
-    "exec": "cat ~/.cache/burnrate/codex.json",
+    "exec": "cat ~/.cache/burnrate/codex.json 2>/dev/null",
     "return-type": "json",
     "interval": 10,
-    "on-click": "systemctl --user start burnrate.service"
+    "signal": 8,
+    "on-click": "systemctl --user start burnrate.service && pkill -RTMIN+8 waybar"
   },
   // Only with OpenCode V2 installed; burnrate skips it otherwise.
   "custom/opencode": {
-    "exec": "cat ~/.cache/burnrate/opencode.json",
+    "exec": "cat ~/.cache/burnrate/opencode.json 2>/dev/null",
     "return-type": "json",
     "interval": 10,
-    "on-click": "systemctl --user start burnrate.service"
+    "signal": 8,
+    "on-click": "systemctl --user start burnrate.service && pkill -RTMIN+8 waybar"
   },
   // Only with agy (Antigravity CLI) signed in; burnrate skips it otherwise.
   "custom/agy": {
-    "exec": "cat ~/.cache/burnrate/agy.json",
+    "exec": "cat ~/.cache/burnrate/agy.json 2>/dev/null",
     "return-type": "json",
     "interval": 10,
-    "on-click": "systemctl --user start burnrate.service"
+    "signal": 8,
+    "on-click": "systemctl --user start burnrate.service && pkill -RTMIN+8 waybar"
   }
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -79,8 +80,15 @@ func scanOpenCode(st *State, monthStart time.Time) {
 	if _, err := os.Stat(db); err != nil {
 		return
 	}
-	out, err := exec.Command("sqlite3", "-readonly", "-json", db,
-		fmt.Sprintf(openCodeQuery, monthStart.UnixMilli())).Output()
+	querySince := monthStart
+	if cfg.HideIdleAfterHours > 0 {
+		idleSince := now.Add(-time.Duration(cfg.HideIdleAfterHours * float64(time.Hour)))
+		if idleSince.Before(querySince) {
+			querySince = idleSince
+		}
+	}
+	out, err := exec.Command("sqlite3", "-readonly", "-cmd", ".timeout 5000", "-json", db,
+		fmt.Sprintf(openCodeQuery, querySince.UnixMilli())).Output()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "opencode:", err)
 		return
@@ -105,9 +113,13 @@ func scanOpenCode(st *State, monthStart time.Time) {
 		if json.Unmarshal([]byte(r.Tokens), &t) != nil {
 			continue
 		}
+		ts := time.UnixMilli(r.T)
 		// Not the file time: OpenCode writes the database when it imports other tools' sessions.
-		st.used("opencode", time.UnixMilli(r.T))
-		d := st.day(time.UnixMilli(r.T))
+		st.used("opencode", ts)
+		if ts.Before(monthStart) {
+			continue
+		}
+		d := st.day(ts)
 		cost := openCodeCost(r.Provider, r.Model, r.Cost, t)
 		d.OpenCodeCost += cost
 		d.OpenCodeTokens += t.total()
@@ -128,7 +140,7 @@ func openCodeReport(st *State) report {
 			by[p] += c
 		}
 	}
-	for _, k := range recentDays(st, 7) {
+	for _, k := range recentDays(st, 7, func(d *Day) bool { return d.OpenCodeTokens > 0 || d.OpenCodeCost > 0 }) {
 		d := st.Days[k]
 		r.Rows = append(r.Rows, []string{k[5:], usd(d.OpenCodeCost), humanTokens(d.OpenCodeTokens)})
 	}
@@ -151,22 +163,29 @@ func openCodeReport(st *State) report {
 	})
 	// The bar shows the workspace budget, as OpenCode's sidebar does.
 	if b := st.Budget; b.Limit > 0 {
-		resetsAt := time.UnixMilli(b.ResetsAt)
+		resetsAt := unixMilliTime(b.ResetsAt)
 		spent := b.Spent
-		if b.ResetsAt > 0 && now.After(resetsAt) {
+		if !resetsAt.IsZero() && now.After(resetsAt) {
 			spent = 0
 		}
-		r.Quotas = []quota{{Percent: spent / b.Limit * 100, ResetsAt: resetsAt, Stale: time.Since(b.FetchedAt) > apiStale}}
-		line := fmt.Sprintf("Budget: %s / %s used, %s left", usd(spent), usd(b.Limit), usd(b.Limit-spent))
-		if b.ResetsAt > 0 {
-			line += ", resets " + resetsAt.Local().Format("Mon 02 Jan 15:04")
+		r.Quotas = []quota{{Percent: spent / b.Limit * 100, ResetsAt: resetsAt, Stale: now.Sub(b.FetchedAt) > apiStale}}
+		line := fmt.Sprintf("Budget: %s / %s used, %s left", usd(spent), usd(b.Limit), usd(max(0.0, b.Limit-spent)))
+		if !resetsAt.IsZero() {
+			if now.After(resetsAt) {
+				line += ", reset " + resetsAt.Local().Format("Mon 02 Jan 15:04")
+			} else {
+				line += ", resets " + resetsAt.Local().Format("Mon 02 Jan 15:04")
+			}
 		}
 		if b.Workspace != "" {
 			line = b.Workspace + " " + strings.ToLower(line[:1]) + line[1:]
 		}
-		r.Notes = append(r.Notes, line, "Updated "+b.FetchedAt.Local().Format("15:04"), "")
+		r.Notes = append(r.Notes, line, "Updated "+b.FetchedAt.Local().Format("15:04"))
 	}
 	if len(providers) > 0 {
+		if len(r.Notes) > 0 {
+			r.Notes = append(r.Notes, "")
+		}
 		r.Notes = append(r.Notes, "Month by provider:")
 		for _, p := range providers {
 			r.Notes = append(r.Notes, fmt.Sprintf("  %s %s", p, usd(by[p])))
@@ -191,7 +210,7 @@ const openCodeConsole = "https://opencode.ai/console"
 // openCodeLogin reads the active OpenCode Console login from OpenCode's
 // credential table. The token is used for one request header only.
 func openCodeLogin() (server, token, org, name string, err error) {
-	out, err := exec.Command("sqlite3", "-readonly", "-json", openCodeDB(), `
+	out, err := exec.Command("sqlite3", "-readonly", "-cmd", ".timeout 5000", "-json", openCodeDB(), `
 select json_extract(value, '$.type') as type, json_extract(value, '$.access') as access,
        json_extract(value, '$.key') as key, json_extract(value, '$.metadata.server') as server,
        json_extract(value, '$.metadata.orgID') as org, json_extract(value, '$.metadata.orgName') as name
@@ -213,6 +232,9 @@ from credential where integration_id = 'opencode' and active = 1`).Output()
 	if l.Type == "oauth" {
 		token = l.Access
 	}
+	if token == "" {
+		return "", "", "", "", fmt.Errorf("no OpenCode Console token; run /connect in OpenCode")
+	}
 	// Same rule as OpenCode: the old console host maps to the current one.
 	server = strings.TrimSuffix(l.Server, "/")
 	if server == "" || strings.HasPrefix(server, "https://console.opencode.ai") {
@@ -225,11 +247,22 @@ from credential where integration_id = 'opencode' and active = 1`).Output()
 type openCodeTime int64
 
 func (t *openCodeTime) UnmarshalJSON(b []byte) error {
+	if bytes.Equal(bytes.TrimSpace(b), []byte("null")) {
+		*t = 0
+		return nil
+	}
 	var s string
 	if json.Unmarshal(b, &s) == nil {
+		if s == "" {
+			*t = 0
+			return nil
+		}
 		ts, err := time.Parse(time.RFC3339Nano, s)
+		if err != nil {
+			return err
+		}
 		*t = openCodeTime(ts.UnixMilli())
-		return err
+		return nil
 	}
 	var ms int64
 	err := json.Unmarshal(b, &ms)
@@ -261,11 +294,11 @@ func fetchOpenCodeBudget(q *OpenCodeBudget) error {
 		if b.LimitDollars <= 0 {
 			continue
 		}
-		used := b.SpentDollars / b.LimitDollars
 		if b.Picked {
-			used = 2
+			q.Limit, q.Spent, q.ResetsAt = b.LimitDollars, b.SpentDollars, int64(b.ResetsAt)
+			break
 		}
-		if used > best {
+		if used := b.SpentDollars / b.LimitDollars; used > best {
 			best = used
 			q.Limit, q.Spent, q.ResetsAt = b.LimitDollars, b.SpentDollars, int64(b.ResetsAt)
 		}

@@ -29,13 +29,26 @@ PlasmoidItem {
         if (!m) {
             return null
         }
-        let tail = m[3] || "", pace = ""
+        let tail = m[3] || "", pace = "", paceCrit = false
         const i = tail.indexOf("▲")
         if (i >= 0) {
             pace = tail.slice(i)
             tail = tail.slice(0, i).replace(/,\s*$/, "")
+            const pm = pace.match(/(\d+(?:\.\d+)?)×/)
+            paceCrit = !!(pm && parseFloat(pm[1]) >= 2.0)
         }
-        return { label: m[1], pct: parseFloat(m[2]), tail: tail, pace: pace }
+        return { label: m[1], pct: parseFloat(m[2]), tail: tail, pace: pace, paceCrit: paceCrit }
+    }
+
+    function escapeHtml(s) {
+        return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    }
+
+    function quotaRichText(quota, pace) {
+        const esc = escapeHtml(quota || "")
+        if (!pace || esc.indexOf("▲") < 0) return esc
+        const c = pace === "crit" ? Kirigami.Theme.negativeTextColor : Kirigami.Theme.neutralTextColor
+        return esc.replace(/▲/g, "<font color=\"" + c + "\">▲</font>")
     }
 
     function pctColor(p) {
@@ -82,6 +95,9 @@ PlasmoidItem {
                 kind: "text", text: c, right: j > 0, dim: header || (j === 0 && !month && r[0] !== today),
                 bold: month || r[0] === today, small: header
             }))
+            for (let j = r.length; j < cols; j++) {
+                out.push({ kind: "text", text: "", right: true, dim: false, bold: false, small: false })
+            }
             out.push({ kind: "spark", frac: header || month || maxDay === 0 ? 0 : rowCost(r) / maxDay })
         })
         return out
@@ -115,8 +131,16 @@ PlasmoidItem {
         id: card
         required property var tool
         readonly property color accent: tool.tint || Kirigami.Theme.highlightColor
+        readonly property real labelWidth: {
+            let n = 7
+            for (const s of (tool.notes || [])) {
+                const l = root.limitParts(s)
+                if (l) n = Math.max(n, l.label.length)
+            }
+            return Kirigami.Units.gridUnit * Math.min(9.5, Math.max(5, n * 0.58))
+        }
         spacing: Kirigami.Units.smallSpacing
-        Layout.maximumWidth: Kirigami.Units.gridUnit * 24
+        Layout.maximumWidth: Kirigami.Units.gridUnit * 28
 
         RowLayout {
             spacing: Kirigami.Units.smallSpacing
@@ -212,9 +236,9 @@ PlasmoidItem {
                         PlasmaComponents.Label {
                             text: note.limit.label
                             elide: Text.ElideRight
-                            Layout.preferredWidth: Kirigami.Units.gridUnit * 5
-                            Layout.minimumWidth: Kirigami.Units.gridUnit * 5
-                            Layout.maximumWidth: Kirigami.Units.gridUnit * 5
+                            Layout.preferredWidth: card.labelWidth
+                            Layout.minimumWidth: card.labelWidth
+                            Layout.maximumWidth: card.labelWidth
                         }
                         Rectangle { // quota track and fill
                             Layout.preferredWidth: Kirigami.Units.gridUnit * 5
@@ -225,7 +249,7 @@ PlasmoidItem {
                             radius: height / 2
                             color: Qt.alpha(Kirigami.Theme.textColor, 0.15)
                             Rectangle {
-                                width: parent.width * Math.min(1, note.limit.pct / 100)
+                                width: parent.width * Math.max(0, Math.min(1, note.limit.pct / 100))
                                 height: parent.height
                                 radius: parent.radius
                                 color: root.pctColor(note.limit.pct)
@@ -252,7 +276,7 @@ PlasmoidItem {
                             visible: note.limit.pace !== ""
                             text: note.limit.pace
                             font: Kirigami.Theme.smallFont
-                            color: Kirigami.Theme.neutralTextColor
+                            color: note.limit.paceCrit ? Kirigami.Theme.negativeTextColor : Kirigami.Theme.neutralTextColor
                         }
                         Item { Layout.fillWidth: true }
                     }
@@ -261,14 +285,15 @@ PlasmoidItem {
                     id: accountRow
                     RowLayout {
                         readonly property bool active: note.modelData.startsWith("●")
-                        readonly property var m: note.modelData.slice(2).match(/^(.*?)(?: \((.*)\))?$/)
+                        readonly property string rest: note.modelData.slice(2)
+                        readonly property var m: rest.match(/^(.*) \(([^)]*)\)$/)
                         spacing: Kirigami.Units.smallSpacing
                         PlasmaComponents.Label {
                             text: parent.active ? "●" : "○"
                             color: parent.active ? card.accent : Kirigami.Theme.disabledTextColor
                         }
                         PlasmaComponents.Label {
-                            text: parent.m ? parent.m[1] : note.modelData
+                            text: parent.m ? parent.m[1] : parent.rest
                             font.weight: parent.active ? Font.Bold : Font.Normal
                             color: parent.active ? Kirigami.Theme.textColor : Kirigami.Theme.disabledTextColor
                         }
@@ -288,7 +313,7 @@ PlasmoidItem {
                         font: note.modelData.startsWith("Updated") || note.modelData.endsWith(":") ? Kirigami.Theme.smallFont : Kirigami.Theme.defaultFont
                         color: note.modelData.startsWith("Updated") ? Kirigami.Theme.disabledTextColor : Kirigami.Theme.textColor
                         elide: Text.ElideRight
-                        Layout.maximumWidth: Kirigami.Units.gridUnit * 24
+                        Layout.maximumWidth: Kirigami.Units.gridUnit * 28
                     }
                 }
             }
@@ -353,8 +378,14 @@ PlasmoidItem {
                         text: modelData.cost || ""
                     }
                     PlasmaComponents.Label {
+                        visible: !modelData.quota && !!modelData.tag
+                        text: modelData.tag || ""
+                        color: Kirigami.Theme.disabledTextColor
+                    }
+                    PlasmaComponents.Label {
                         visible: !!modelData.quota
-                        text: modelData.quota || ""
+                        textFormat: Text.StyledText
+                        text: root.quotaRichText(modelData.quota, modelData.pace)
                         color: root.levelColor(modelData.level)
                     }
                 }
